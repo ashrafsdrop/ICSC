@@ -14,8 +14,8 @@ players ──HTTPS──► Northflank (CTFd 3.8.9 container, this repo)
   port 8000 over the platform's HTTPS domain.
 - TiDB stays as the database; it is **not** an addon inside Northflank.
 - No persistent volume is required: challenge artifacts are on Google Drive,
-  web challenges are separate Vercel deployments, and uploads are disabled in
-  practice.
+  web challenges are separate Vercel deployments, and CTFd uploads are ephemeral
+  and not used for event files.
 - A payment method is required by Northflank (confirmed). See [cost](#cost).
 
 ## 1. Repository layout
@@ -43,6 +43,9 @@ git branch -M main
 git remote add origin https://github.com/<you>/<repo>.git
 git push -u origin main
 ```
+
+In this workspace the repository is **already initialised** on `main` with
+commits; you only need to add a remote and push.
 
 Before pushing:
 
@@ -84,7 +87,7 @@ Northflank, not in Git.
 8. Environment variables/secrets (see next section), then deploy.
 
 Northflank pulls the base image `ctfd/ctfd:3.8.9`, copies in the CA/bootstrap/
-wrapper, and starts the wrapper.
+wrapper/health probe, and starts the wrapper.
 
 ## 3. Environment variables
 
