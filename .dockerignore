@@ -34,4 +34,4 @@ scripts/restore.*
 docker-compose.yml
 
 # Keep: config/tidb-ca.pem, scripts/bootstrap-tidb.py,
-#       docker/northflank-entrypoint.sh, Dockerfile
+#       docker/northflank-entrypoint.sh, docker/healthcheck.py, Dockerfile

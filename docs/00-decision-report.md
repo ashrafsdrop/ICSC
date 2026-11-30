@@ -193,7 +193,7 @@ platform.
 | Concern | Decision |
 |---|---|
 | Compute | Northflank service built from this Git repository with `Dockerfile` |
-| Port | Container `8000`, HTTP health check `/healthcheck`, platform TLS |
+| Port | Container `8000`, CMD health probe, platform TLS |
 | Database | TiDB Cloud Serverless, dedicated `ctfd` database, TLS with pinned CA |
 | Redis | None |
 | Northflank DB addon | None |

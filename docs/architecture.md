@@ -49,6 +49,7 @@ A local Docker Compose stack is included for development. It publishes
 | `ctfd` container | CTFd web app + Flask API | `ctfd/ctfd:3.8.9`, UID 1001 |
 | `Dockerfile` | Adds CA, bootstrap script, startup wrapper to the official image | repository root |
 | `docker/northflank-entrypoint.sh` | Waits for TiDB, bootstraps schema, execs stock entrypoint | inside image |
+| `docker/healthcheck.py` | CMD probe against `127.0.0.1:8000/healthcheck` | inside image |
 | gunicorn | HTTP server, 1 worker | inside container, `0.0.0.0:8000` |
 | Northflank | Build from Git, TLS, routing, health checks, restarts | platform |
 | TiDB Cloud Serverless | all relational state (users, challenges, solves, config, audit log, Alembic version) | remote, TLS 4000 |

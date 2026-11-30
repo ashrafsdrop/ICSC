@@ -29,6 +29,7 @@ Dockerfile
 config/tidb-ca.pem
 scripts/bootstrap-tidb.py
 docker/northflank-entrypoint.sh
+docker/healthcheck.py
 ```
 
 If this folder is not yet a Git repository:
@@ -71,11 +72,15 @@ Northflank, not in Git.
    - **Internal/Public port:** `8000` (HTTP).
    - Generate a public domain, or attach a custom domain later.
 7. Health check:
-   - Type: HTTP
-   - Path: `/healthcheck`
-   - Port: `8000`
+   - **Type: CMD (recommended)**
+   - **Command:** `python /opt/ctfd-healthcheck/healthcheck.py`
    - Initial delay/grace: `180s`
    - Interval: `30s`, timeout: `5s`, failures: `3`
+   - The script requests `http://127.0.0.1:8000/healthcheck`, so the Host header
+     is `127.0.0.1:8000` and is trusted by the documented `TRUSTED_HOSTS`.
+   - Do **not** rely on an HTTP probe unless you know which Host header it
+     sends. CTFd validates the Host on every request, and a Kubernetes-style
+     HTTP probe can send the pod IP, which cannot be pre-listed.
 8. Environment variables/secrets (see next section), then deploy.
 
 Northflank pulls the base image `ctfd/ctfd:3.8.9`, copies in the CA/bootstrap/
@@ -148,9 +153,10 @@ stamped Alembic head 48d8250d19bd.`
    - copy the exact hostname from the URL (e.g. `ctfd-iubat-ctf.code.run`);
    - set `TRUSTED_HOSTS=<that-host>,localhost,127.0.0.1`;
    - redeploy.
-   If Northflank's own health check uses a host that is not in the list and
-   starts failing, append `.code.run` (CTFd treats a leading dot as "any
-   subdomain") or add the internal alias, then redeploy.
+   The CMD health check is unaffected because it uses `127.0.0.1`, but public
+   browser requests still need the exact public host in `TRUSTED_HOSTS`.
+   `.code.run` alone is not enough: a leading dot matches subdomains, not the
+   bare domain, so include the exact host too.
 3. Go to `/setup` and create the administrator account immediately. Until
    that is done, anyone with the URL can claim the instance.
 4. Configure the CTF name, description, registration mode, and scoreboard.
@@ -270,7 +276,7 @@ Check the billing page after the first deploy; values here are from the
 | `CERTIFICATE_VERIFY_FAILED` | CA missing from image, wrong `ssl_ca` path, or host clock |
 | `Access denied` | Rotated password not updated in the Northflank secret |
 | 400 on the public URL | `TRUSTED_HOSTS` missing the exact host; update and redeploy |
-| Health check fails but the URL works | Northflank health check Host not in `TRUSTED_HOSTS`; add it, or temporarily unset `TRUSTED_HOSTS` |
+| Health check fails but the URL works | Run the CMD probe `python /opt/ctfd-healthcheck/healthcheck.py`; ensure `TRUSTED_HOSTS` includes `127.0.0.1`; inspect container logs and TiDB status |
 | `Can't DROP 'awards_ibfk_1'` | `SKIP_BOOTSTRAP=true` was set on a fresh DB, or a migration was forced; let the bootstrap run |
 | Uploaded files vanish after redeploy | Expected: no volume. Use Drive/Vercel |
 | TiDB connection refused | Cluster paused/over quota, or IP allowlist enabled without Northflank egress |

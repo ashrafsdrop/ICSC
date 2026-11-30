@@ -25,11 +25,12 @@ COPY config/tidb-ca.pem /opt/ctfd-ca/tidb-ca.pem
 #    CTFd's legacy `*_ibfk_*` migrations, so this replaces the initial replay.
 COPY scripts/bootstrap-tidb.py /opt/ctfd-bootstrap/bootstrap.py
 
-# 3) Startup wrapper.
+# 3) Startup wrapper and a container-local health check.
 COPY docker/northflank-entrypoint.sh /usr/local/bin/ctfd-entrypoint.sh
+COPY docker/healthcheck.py /opt/ctfd-healthcheck/healthcheck.py
 
 USER root
-RUN chmod 0755 /usr/local/bin/ctfd-entrypoint.sh /opt/ctfd-bootstrap/bootstrap.py \
+RUN chmod 0755 /usr/local/bin/ctfd-entrypoint.sh /opt/ctfd-bootstrap/bootstrap.py /opt/ctfd-healthcheck/healthcheck.py \
     && chmod 0644 /opt/ctfd-ca/tidb-ca.pem
 USER 1001
 
@@ -41,9 +42,10 @@ ENV WORKERS=1 \
 
 EXPOSE 8000
 
-# Northflank also has its own HTTP health check; this keeps Docker/K8s-style
-# runtimes honest too.
+# Northflank also has its own health check; this keeps Docker/K8s-style
+# runtimes honest too. The script talks to 127.0.0.1 so the Host header is
+# trusted without relying on the platform probe's internal Host.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
-    CMD python -c "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthcheck',timeout=4).status==200 else 1)"
+    CMD ["python", "/opt/ctfd-healthcheck/healthcheck.py"]
 
 ENTRYPOINT ["/usr/local/bin/ctfd-entrypoint.sh"]

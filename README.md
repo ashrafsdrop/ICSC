@@ -4,8 +4,8 @@ A small, reproducible CTFd deployment for a club-sized event (20–30 players),
 built from this Git repository and hosted on **Northflank**.
 
 - **CTFd 3.8.9** — official `ctfd/ctfd:3.8.9` image, non-root UID 1001.
-- **Northflank** — builds `Dockerfile` from Git, terminates HTTPS, health-checks
-  `/healthcheck`, and runs one container.
+- **Northflank** — builds `Dockerfile` from Git, terminates HTTPS, runs a
+  container-local CMD health check, and hosts one container.
 - **TiDB Cloud Serverless** — all relational state, MySQL protocol over TLS with
   a pinned CA. Not a Northflank addon, no Redis.
 - **Google Drive** — challenge artifacts are linked, never uploaded to CTFd.
@@ -57,11 +57,12 @@ Full evidence: [docs/verification.md](docs/verification.md).
 ## Deploy to Northflank (primary path)
 
 1. Push the **contents of `ctfd-northflank/`** as a Git repository root. The
-   `Dockerfile`, `config/tidb-ca.pem`, `scripts/bootstrap-tidb.py`, and
-   `docker/northflank-entrypoint.sh` must keep those paths.
+   `Dockerfile`, `config/tidb-ca.pem`, `scripts/bootstrap-tidb.py`, and both
+   `docker/*.sh`/`docker/*.py` helpers must keep those paths.
 2. In Northflank: **Create service → Deploy from Git**, select the repo/branch,
    build type **Dockerfile**, context `.`, Dockerfile `Dockerfile`.
-3. Port **8000**, HTTP health check **`/healthcheck`**, no volume, no addon.
+3. Port **8000**, CMD health check `python /opt/ctfd-healthcheck/healthcheck.py`,
+   no volume, no addon.
 4. Add the secrets `SECRET_KEY` and `DATABASE_URL`, plus `TRUSTED_HOSTS`,
    `WORKERS=1`, `REVERSE_PROXY=true`, `SAFE_MODE=true`.
 5. Deploy and watch for the `[northflank]` startup lines.
@@ -170,6 +171,7 @@ ctfd-northflank/
 ├─ Dockerfile                     Northflank image (CA + bootstrap + wrapper)
 ├─ .dockerignore                  keeps .env, backups and docs out of the image
 ├─ docker/northflank-entrypoint.sh wait for TiDB → bootstrap → CTFd entrypoint
+├─ docker/healthcheck.py          CMD probe against 127.0.0.1/healthcheck
 ├─ docker-compose.yml             optional local stack
 ├─ .env.example                   template (placeholders only)
 ├─ .env                           REAL secrets — gitignored, never commit

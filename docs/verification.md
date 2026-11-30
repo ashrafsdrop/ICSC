@@ -62,11 +62,12 @@ stamp `48d8250d19bd` — was verified to produce a working schema and to make
 | PowerShell scripts parse | `[System.Management.Automation.Language.Parser]::ParseFile` | `start.ps1`, `stop.ps1`, `health-check.ps1`, `backup.ps1`, `restore.ps1` OK |
 | Bash scripts parse | `bash -n` | `start.sh`, `stop.sh`, `health-check.sh`, `backup.sh`, `restore.sh` OK |
 | Northflank wrapper parses | `bash -n` | `docker/northflank-entrypoint.sh` OK |
+| Python helpers compile | `python -m py_compile` | `scripts/bootstrap-tidb.py`, `docker/healthcheck.py` OK |
 | Shell line endings | byte scan | LF only, no CRLF |
 | `docker-compose.yml` | PyYAML `safe_load` | valid; service `ctfd` |
 | `.dockerignore` | inspection | excludes `.env`, `backups/`, docs and local scripts |
 | Secret scan | inspection | no real secret in `Dockerfile`, `.dockerignore`, docs, or tracked scripts; `.env` is gitignored |
-| Dockerfile logic | review against CTFd 3.8.9 source | CA copied to `/opt/ctfd-ca/tidb-ca.pem`; bootstrap at `/opt/ctfd-bootstrap/bootstrap.py`; wrapper installed; base `USER 1001` restored |
+| Dockerfile logic | review against CTFd 3.8.9 source | CA copied to `/opt/ctfd-ca/tidb-ca.pem`; bootstrap at `/opt/ctfd-bootstrap/bootstrap.py`; wrapper at `/usr/local/bin/ctfd-entrypoint.sh`; CMD probe at `/opt/ctfd-healthcheck/healthcheck.py`; base `USER 1001` restored |
 | Entrypoint contract | review of `.verify/CTFd/Dockerfile` and `docker-entrypoint.sh` | base `ENTRYPOINT` is `/opt/CTFd/docker-entrypoint.sh`; wrapper `exec`s it after ping + bootstrap |
 | Env override contract | review of `CTFd/config.py` + `config.ini` | `DATABASE_URL`, `SECRET_KEY`, `TRUSTED_HOSTS`, `REVERSE_PROXY`, `UPLOAD_FOLDER`, `LOG_FOLDER`, `SAFE_MODE` are read when `config.ini` values are empty |
 
@@ -117,9 +118,10 @@ and confirm:
 
 - **No image build yet.** A typo in `Dockerfile` or a base-image change would
   only surface on the first Northflank build.
-- **Northflank Host header.** If its health check uses a Host not listed in
-  `TRUSTED_HOSTS`, checks may return 400; the troubleshooting section covers
-  the fix.
+- **Probe Host header.** A platform HTTP probe may send the pod IP, which CTFd
+  will reject unless it is listed in `TRUSTED_HOSTS`. Mitigated by using the
+  CMD probe (`docker/healthcheck.py` → `127.0.0.1`). Public browser requests
+  still need the exact public host in `TRUSTED_HOSTS`.
 - **No persistent uploads.** Anything uploaded through CTFd is lost on
   redeploy. This is intentional; use Drive/Vercel.
 - **TiDB free-tier limits.** Request Units/storage can be exhausted by abuse;
