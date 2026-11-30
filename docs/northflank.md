@@ -245,7 +245,8 @@ service and verify `/healthcheck` afterwards. Full runbook:
 
 ## 8. Cost
 
-Northflank now requires a card; this is no longer a ৳0 deployment.
+Northflank requires a card. Listed compute prices (before any free allowance;
+verify current billing):
 
 | Item | Approx. cost |
 |---|---|
@@ -256,7 +257,8 @@ Northflank now requires a card; this is no longer a ৳0 deployment.
 | Vercel (web challenges) | $0 (free tier, within limits) |
 | Google Drive (artifacts) | $0 (within 15 GB) |
 
-Verify current pricing on Northflank before deploying; values are from the
+Northflank's free allowance may offset some or all of the compute charge.
+Check the billing page after the first deploy; values here are from the
 2026-12-01 pricing page.
 
 ## 9. Troubleshooting

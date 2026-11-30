@@ -9,13 +9,14 @@
 > Redis, no persistent volume). Challenge artifacts are **Google Drive links**;
 > web-category challenges are separate **Vercel** deployments.
 >
-> Cost: **≈$5.40/month** for the recommended 0.2 vCPU / 512 MB, or ≈$2.70/month
-> for 0.1 vCPU / 256 MB (tight). No volume charge.
+> Cost: **list price ≈$5.40/month** for the recommended 0.2 vCPU / 512 MB, or
+> ≈$2.70/month for 0.1 vCPU / 256 MB (tight). Northflank's free allowance may
+> offset some or all of this; verify your billing. No volume charge.
 >
-> The sections below are the historical zero-cost analysis and are retained as
-> evidence. Where they say "do not deploy to Northflank", "SQLite", `/data`, or
-> "৳0", they are **superseded** by this revision and by
-> [northflank.md](northflank.md).
+> The sections between this notice and the final "Revision 3" section are the
+> historical zero-cost analysis and are retained as evidence. Where they say
+> "do not deploy to Northflank", "SQLite", `/data`, or "৳0", they are
+> **superseded** by this revision and by [northflank.md](northflank.md).
 
 **Date:** 2026-12-01 · **Author:** CTFd/DevOps · **Status:** Superseded by Revision 3 — Northflank accepted with a payment method
 
@@ -210,6 +211,10 @@ platform.
 | Northflank 0.1 vCPU / 256 MB (tight) | ≈$2.70 |
 | Persistent volume | $0 (not used) |
 | TiDB free tier / Vercel / Google Drive | $0 within limits |
+
+These are listed compute prices before any Northflank free allowance, which may
+offset some or all of the charge. Verify the billing page after the first
+deploy.
 
 **Corrections to earlier sections of this report:**
 

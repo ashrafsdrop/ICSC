@@ -61,6 +61,7 @@ stamp `48d8250d19bd` — was verified to produce a working schema and to make
 |---|---|---|
 | PowerShell scripts parse | `[System.Management.Automation.Language.Parser]::ParseFile` | `start.ps1`, `stop.ps1`, `health-check.ps1`, `backup.ps1`, `restore.ps1` OK |
 | Bash scripts parse | `bash -n` | `start.sh`, `stop.sh`, `health-check.sh`, `backup.sh`, `restore.sh` OK |
+| Northflank wrapper parses | `bash -n` | `docker/northflank-entrypoint.sh` OK |
 | Shell line endings | byte scan | LF only, no CRLF |
 | `docker-compose.yml` | PyYAML `safe_load` | valid; service `ctfd` |
 | `.dockerignore` | inspection | excludes `.env`, `backups/`, docs and local scripts |

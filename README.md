@@ -193,8 +193,10 @@ ctfd-northflank/
 
 ## Cost
 
-- **Northflank:** card required. Recommended 0.2 vCPU / 512 MB ≈ **$5.40/mo**;
-  0.1 vCPU / 256 MB ≈ **$2.70/mo** but tight. No volume.
+- **Northflank:** card required. Listed compute ≈ **$5.40/mo** for the
+  recommended 0.2 vCPU / 512 MB, or ≈ **$2.70/mo** for 0.1 vCPU / 256 MB
+  (tight). A free allowance may offset some or all of this; check billing. No
+  volume.
 - **TiDB Cloud Serverless:** free tier, $0.
 - **Vercel / Google Drive:** free tiers, $0 within limits.
 
