@@ -238,3 +238,4 @@ Do not bump the tag blindly on an event day. Details:
 
 CTFd is Apache-2.0 (© CTFd LLC). The CA certificate is the public ISRG Root X1
 from Let's Encrypt. This repository is deployment glue, not a CTFd fork.
+# ICSC
