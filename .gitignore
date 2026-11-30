@@ -1,0 +1,43 @@
+# Never commit secrets, database dumps, uploads, or local state.
+
+# --- Environment & secrets ---
+.env
+.env.*
+!.env.example
+*.local
+.ctfd_secret_key
+
+# --- Local CTFd state / backups ---
+/data/
+/uploads/
+/backups/
+/.data/
+docker-data/
+/*.sqlite3
+/*.sqlite
+/*.db
+*.sql
+*.sql.gz
+*.dump
+pre-restore-*
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+/.venv/
+.venv/
+
+# --- Editors ---
+.vscode/
+.idea/
+.DS_Store
+*.swp
+
+# --- Build / test artefacts ---
+node_modules/
+dist/
+build/
+
+# config/tidb-ca.pem IS intentionally tracked: it is a public root CA
+# certificate (ISRG Root X1), not a secret.

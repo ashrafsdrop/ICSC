@@ -1,0 +1,98 @@
+name: ctfd-northflank
+
+# CTFd 3.8.9 + TiDB Cloud Serverless (remote MySQL-compatible database).
+#
+# What runs here: ONE application container. No Redis, no database container,
+# no paid platform services. Uploads and logs live on the named volume
+# `ctfd-data`; relational data lives in TiDB Cloud. Filesystem cache is
+# container-local and disposable.
+#
+# Verified CTFd 3.8.9 facts this file depends on:
+#   - docker-entrypoint.sh runs `flask db upgrade` then gunicorn on 0.0.0.0:8000
+#   - GET /healthcheck returns 200 "OK" (DB + cache check)
+#   - the image runs as UID 1001 with WORKDIR /opt/CTFd
+#   - DATABASE_URL, UPLOAD_FOLDER and LOG_FOLDER are read from the environment
+#
+# TiDB schema note:
+#   A fresh CTFd on MySQL replays every Alembic migration, and migration
+#   b295b033364d hard-codes MySQL FK names like `awards_ibfk_1`. TiDB names
+#   unnamed FKs `fk_1`, `fk_2`, ... so that replay fails. We therefore create
+#   the schema once from the models and stamp the Alembic head (the same
+#   strategy CTFd uses for SQLite). `scripts/start.*` runs that bootstrap
+#   idempotently before the container starts. See scripts/bootstrap-tidb.py.
+
+services:
+  ctfd:
+    image: ctfd/ctfd:3.8.9
+    container_name: ctfd
+    restart: unless-stopped
+    ports:
+      # Loopback only. Public traffic must terminate at an HTTPS reverse proxy
+      # (or a tunnel) that forwards to 127.0.0.1:8000. Never expose 8000 raw.
+      - "127.0.0.1:8000:8000"
+    environment:
+      # Required secrets/settings come from .env (gitignored).
+      SECRET_KEY: "${SECRET_KEY:?Set SECRET_KEY in .env first}"
+      DATABASE_URL: "${DATABASE_URL:?Set DATABASE_URL in .env first}"
+
+      # Uploads + logs live on the named volume, not in the image layer.
+      UPLOAD_FOLDER: "/data/uploads"
+      LOG_FOLDER: "/data/logs"
+
+      # No REDIS_URL is set on purpose: CTFd then uses its filesystem cache
+      # under /opt/CTFd/.data inside the container. That cache is disposable
+      # and intentionally NOT persisted; only uploads/logs are on the volume.
+
+      # One worker avoids multi-worker SECRET_KEY/session races and is enough
+      # for a small event.
+      WORKERS: "${WORKERS:-1}"
+
+      # Behind an HTTPS reverse proxy: trust one layer of X-Forwarded-*.
+      REVERSE_PROXY: "true"
+
+      # Host header allow-list (set your real domain in .env when public).
+      TRUSTED_HOSTS: "${TRUSTED_HOSTS:-localhost,127.0.0.1}"
+
+      # Disables /debug.
+      SAFE_MODE: "${SAFE_MODE:-true}"
+    volumes:
+      # Uploads, logs and the filesystem cache (no database file here).
+      - ctfd-data:/data
+
+      # Pinned TLS root CA for TiDB Cloud (ISRG Root X1, Let's Encrypt).
+      # DATABASE_URL's ssl_ca must point at this in-container path.
+      - ./config/tidb-ca.pem:/opt/ctfd-ca/tidb-ca.pem:ro
+
+      # One-time schema bootstrap, invoked explicitly by start scripts and
+      # safe to run repeatedly.
+      - ./scripts/bootstrap-tidb.py:/opt/ctfd-bootstrap/bootstrap.py:ro
+    healthcheck:
+      # CTFd's own endpoint: 200 "OK" only when the DB and cache are usable.
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthcheck',timeout=4).status==200 else 1)"
+        ]
+      interval: 30s
+      timeout: 8s
+      retries: 6
+      start_period: 120s # remote DB + first boot; be patient
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+        reservations:
+          memory: 256M
+
+volumes:
+  ctfd-data:
+    # Fixed name: `docker volume inspect ctfd-data` always works.
+    name: ctfd-data

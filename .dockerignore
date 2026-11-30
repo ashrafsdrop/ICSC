@@ -1,0 +1,37 @@
+# Keep the build context small and never ship local secrets/state.
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Local data / backups
+backups/
+data/
+uploads/
+*.sql
+*.sql.gz
+*.sqlite3
+*.db
+
+# Git / editors
+.git/
+.gitignore
+.vscode/
+.idea/
+
+# Docs and local-only tooling are not needed in the runtime image
+docs/
+README.md
+*.md
+scripts/*.ps1
+scripts/*.sh
+scripts/health-check.*
+scripts/start.*
+scripts/stop.*
+scripts/backup.*
+scripts/restore.*
+docker-compose.yml
+
+# Keep: config/tidb-ca.pem, scripts/bootstrap-tidb.py,
+#       docker/northflank-entrypoint.sh, Dockerfile
