@@ -1,0 +1,148 @@
+# Render gateway: nginx is the only public listener.
+#
+#   /      -> JupyterLab  (127.0.0.1:8888)
+#   /ctf/  -> CTFd        (127.0.0.1:8000, prefix stripped)
+#   /healthz -> health aggregator (127.0.0.1:9101)
+#
+# ${PORT} is substituted once at container start by /opt/render/entrypoint.sh.
+# Everything else uses nginx variables and must survive envsubst unchanged
+# (envsubst is limited to '$PORT').
+
+user www-data;
+worker_processes 1;
+pid /run/nginx.pid;
+daemon off;
+error_log /dev/stderr warn;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+
+    # Keep the public banner minimal.
+    server_tokens off;
+
+    sendfile on;
+    tcp_nopush on;
+    keepalive_timeout 75s;
+
+    # No cookies, no query strings with tokens in the default access log.
+    log_format main '$remote_addr "$request_method $uri" $status '
+                    '$body_bytes_sent "$http_user_agent" $request_time';
+    access_log /dev/stdout main;
+
+    # Challenge attachments (and JupyterLab uploads) are the largest bodies.
+    client_max_body_size 64m;
+    client_body_timeout 120s;
+
+    client_body_temp_path /var/lib/nginx/body;
+    proxy_temp_path /var/lib/nginx/proxy;
+    fastcgi_temp_path /var/lib/nginx/fastcgi;
+    uwsgi_temp_path /var/lib/nginx/uwsgi;
+    scgi_temp_path /var/lib/nginx/scgi;
+
+    # WebSocket upgrade handling for JupyterLab (kernels, terminals).
+    map $http_upgrade $connection_upgrade {
+        default upgrade;
+        ''      close;
+    }
+
+    upstream jupyter {
+        server 127.0.0.1:8888;
+        keepalive 8;
+    }
+
+    upstream ctfd {
+        server 127.0.0.1:8000;
+        keepalive 8;
+    }
+
+    server {
+        listen ${PORT} default_server;
+        server_name _;
+
+        # Relative redirects only: the public scheme is HTTPS at Render's edge,
+        # while nginx itself speaks plain HTTP.
+        absolute_redirect off;
+        port_in_redirect off;
+
+        # Render HTTP health check target. 200 only when nginx, JupyterLab,
+        # CTFd and supervisord are all healthy.
+        location = /healthz {
+            proxy_pass http://127.0.0.1:9101/healthz;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header Connection "";
+            proxy_read_timeout 15s;
+            access_log off;
+        }
+
+        # /ctf has no trailing slash: send browsers to the canonical form so
+        # relative asset URLs resolve under the prefix.
+        location = /ctf {
+            return 301 /ctf/;
+        }
+
+        # CTFd is mounted at /ctf/. The prefix is stripped before proxying and
+        # re-declared via X-Forwarded-Prefix, which CTFd's ProxyFix turns into
+        # SCRIPT_NAME (REVERSE_PROXY=1,1,1,0,1) so every generated URL, asset,
+        # redirect and cookie path stays under /ctf/.
+        location ^~ /ctf/ {
+            proxy_pass http://127.0.0.1:8000/;
+            proxy_http_version 1.1;
+
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header X-Forwarded-Host $http_host;
+            proxy_set_header X-Forwarded-Port "";
+            proxy_set_header X-Forwarded-Prefix "/ctf";
+            proxy_set_header Connection "";
+
+            # CTFd emits absolute paths under /ctf/ itself; never rewrite them.
+            proxy_redirect off;
+            proxy_buffering off;
+            proxy_request_buffering on;
+
+            proxy_connect_timeout 10s;
+            proxy_send_timeout 120s;
+            proxy_read_timeout 120s;
+        }
+
+        # Everything else is JupyterLab. It owns / (base_url stays /), so no
+        # prefix rewriting is needed or wanted here. X-Forwarded-Prefix is
+        # deliberately NOT sent: JupyterLab would treat it as a mount path.
+        location / {
+            proxy_pass http://jupyter;
+            proxy_http_version 1.1;
+
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $connection_upgrade;
+            # $http_host (not $host) keeps the client's port. JupyterLab
+            # compares the WebSocket Origin against Host and rejects a
+            # mismatch, which is what non-default ports look like.
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header X-Forwarded-Host $http_host;
+            proxy_set_header X-Forwarded-Port "";
+
+            proxy_redirect off;
+            proxy_buffering off;
+
+            # Long-lived kernel/terminal WebSockets and streaming outputs.
+            proxy_connect_timeout 10s;
+            proxy_send_timeout 3600s;
+            proxy_read_timeout 3600s;
+        }
+
+        # Give clients a fast, explicit error if a backend died instead of
+        # hanging on a stale keepalive connection.
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+    }
+}

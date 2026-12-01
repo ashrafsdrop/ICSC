@@ -14,6 +14,31 @@ built from this Git repository and hosted on **Northflank**.
 - **No persistent volume** — uploads/logs are ephemeral by design; backups are
   database-only.
 
+## Alternative: JupyterLab + CTFd on one Render Web Service
+
+This repository also contains a self-contained image that serves **JupyterLab
+on `/` and CTFd on `/ctf/`** from a single Render Web Service, with nginx as the
+only public listener:
+
+```text
+https://<service>.onrender.com/      -> JupyterLab  (127.0.0.1:8888)
+https://<service>.onrender.com/ctf/  -> CTFd        (127.0.0.1:8000)
+https://<service>.onrender.com/healthz -> aggregated health
+```
+
+- Build file: `Dockerfile.render` (the Northflank `Dockerfile` is unchanged).
+- Database: the same TiDB Cloud database, same bootstrap and pinned CA.
+- Persistence: one Render disk at `/data` (uploads, logs, notebooks).
+- Process management: supervisord, graceful shutdown, fail-fast on a dead
+  service (exit 70), `/healthz` that is 200 only when everything works.
+- Seamless RESTART/deploy behaviour and Render dashboard steps:
+  **[docs/render-combined.md](docs/render-combined.md)**.
+
+```bash
+docker build -f Dockerfile.render -t icsc-combined .
+bash tests/run-local.sh        # full local integration suite (throwaway MySQL)
+```
+
 > **Security notice:** the TiDB password was shared in plain text during setup.
 > **Rotate it now** in the TiDB Cloud console, then update the Northflank secret
 > and `.env`. See [docs/security.md](docs/security.md).
@@ -169,9 +194,14 @@ Full runbook: [docs/backup-recovery.md](docs/backup-recovery.md).
 ```text
 ctfd-northflank/
 ├─ Dockerfile                     Northflank image (CA + bootstrap + wrapper)
+├─ Dockerfile.render              combined JupyterLab + CTFd image for Render
+├─ render.yaml                    Render Blueprint for the combined service
 ├─ .dockerignore                  keeps .env, backups and docs out of the image
 ├─ docker/northflank-entrypoint.sh wait for TiDB → bootstrap → CTFd entrypoint
 ├─ docker/healthcheck.py          CMD probe against 127.0.0.1/healthcheck
+├─ docker/render/                 entrypoint, nginx gateway, supervisord,
+│                                 health aggregator, fail-fast listener
+├─ tests/                         local integration + persistence + TiDB TLS
 ├─ docker-compose.yml             optional local stack
 ├─ .env.example                   template (placeholders only)
 ├─ .env                           REAL secrets — gitignored, never commit
@@ -189,6 +219,7 @@ ctfd-northflank/
    ├─ deployment.md               local deployment, reverse proxy, upgrades
    ├─ backup-recovery.md          backup/restore/DR runbook
    ├─ security.md                 threat model, hardening, incident response
+   ├─ render-combined.md          JupyterLab + CTFd on one Render service
    ├─ verification.md             exactly what was tested (and what was not)
    └─ 00-decision-report.md       decision trail + Northflank revision
 ```

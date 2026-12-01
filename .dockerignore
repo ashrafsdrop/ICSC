@@ -24,6 +24,8 @@ uploads/
 docs/
 README.md
 *.md
+tests/
+render.yaml
 scripts/*.ps1
 scripts/*.sh
 scripts/health-check.*
@@ -34,4 +36,5 @@ scripts/restore.*
 docker-compose.yml
 
 # Keep: config/tidb-ca.pem, scripts/bootstrap-tidb.py,
-#       docker/northflank-entrypoint.sh, docker/healthcheck.py, Dockerfile
+#       docker/northflank-entrypoint.sh, docker/healthcheck.py, docker/render/*,
+#       Dockerfile (Northflank) and Dockerfile.render (combined Render image)

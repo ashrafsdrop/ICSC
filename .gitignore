@@ -38,6 +38,7 @@ __pycache__/
 node_modules/
 dist/
 build/
+/tests/.artifacts/
 
 # config/tidb-ca.pem IS intentionally tracked: it is a public root CA
 # certificate (ISRG Root X1), not a secret.

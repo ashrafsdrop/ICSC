@@ -1,0 +1,118 @@
+# syntax=docker/dockerfile:1
+#
+# Combined Render image: JupyterLab (/) + CTFd (/ctf/) behind nginx on $PORT.
+#
+#   docker build -f Dockerfile.render -t icsc-combined .
+#   docker run --rm -p 10000:10000 --env-file .env -e JUPYTER_TOKEN=... icsc-combined
+#
+# Why this base image
+# -------------------
+# CTFd 3.8.9 pins compiled dependencies for CPython 3.11 exactly as shipped in
+# `ctfd/ctfd:3.8.9` (gevent, cffi, nh3, cmarkgfm, PyMySQL, SQLAlchemy 1.4).
+# Rebuilding that stack on another base is the riskiest part of a combined
+# image, so CTFd keeps its own, untouched runtime. JupyterLab is installed into
+# a completely separate virtualenv (/opt/jupyter/venv), so pip can never
+# upgrade or remove a package CTFd depends on (and vice versa).
+#
+# The previous JupyterLab ran from a conda image on Ubuntu 22.04 with Python
+# 3.12. This image runs JupyterLab 4 on Python 3.11 from Debian 12, with the
+# same working directory (/home/jovyan/work) and the same authentication model
+# (token / password). See docs/render-combined.md for the exact differences.
+
+FROM ctfd/ctfd:3.8.9
+
+USER root
+ARG DEBIAN_FRONTEND=noninteractive
+
+# nginx (public entry point), supervisor (process manager), envsubst (render
+# nginx.conf for $PORT). policy-rc.d stops apt from trying to start daemons in
+# the build sandbox.
+RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
+    && chmod 0755 /usr/sbin/policy-rc.d \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        gettext-base \
+        nginx \
+        supervisor \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -f /etc/nginx/sites-enabled/default /usr/sbin/policy-rc.d
+
+# JupyterLab + a small CTF-friendly notebook stack, isolated in its own venv.
+# Pin everything: this image must be reproducible.
+RUN python3 -m venv /opt/jupyter/venv \
+    && /opt/jupyter/venv/bin/pip install --no-cache-dir --upgrade 'pip==24.2' \
+    && /opt/jupyter/venv/bin/pip install --no-cache-dir \
+        'jupyterlab==4.2.5' \
+        'ipykernel==6.29.5' \
+        'numpy==1.26.4' \
+        'pandas==2.2.3' \
+        'matplotlib==3.9.2' \
+        'requests==2.32.3' \
+        'beautifulsoup4==4.12.3' \
+        'pycryptodome==3.21.0'
+
+# Unprivileged notebook user (UID 1000). CTFd keeps using UID 1001 from the
+# base image. nginx/supervisord run as root only to bind the port and to switch
+# users; every application process is unprivileged.
+RUN groupadd --gid 1000 jovyan \
+    && useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash jovyan
+
+# /data is the single Render persistent-disk mount path. Notebooks live in
+# /data/work (exposed as /home/jovyan/work), CTFd uploads and logs in
+# /data/{uploads,logs}. Without a disk these directories are just ephemeral
+# container storage, which is safe but not persistent.
+RUN mkdir -p /data/uploads /data/logs /data/work \
+             /opt/render /etc/supervisor/conf.d \
+             /home/jovyan/.jupyter /home/jovyan/.local/share/jupyter \
+    && ln -sfn /data/work /home/jovyan/work \
+    && chown -R 1001:1001 /data/uploads /data/logs \
+    && chown -R 1000:1000 /data/work /home/jovyan
+
+# CTFd/TiDB plumbing, unchanged from the Northflank image.
+COPY config/tidb-ca.pem /opt/ctfd-ca/tidb-ca.pem
+COPY scripts/bootstrap-tidb.py /opt/ctfd-bootstrap/bootstrap.py
+
+# Gateway: nginx config template, process supervision, startup scripts.
+COPY docker/render/nginx.conf.template /opt/render/nginx.conf.template
+COPY docker/render/supervisord.conf /etc/supervisor/supervisord.conf
+COPY docker/render/entrypoint.sh /opt/render/entrypoint.sh
+COPY docker/render/ctfd-start.sh /opt/render/ctfd-start.sh
+COPY docker/render/jupyter-start.sh /opt/render/jupyter-start.sh
+COPY docker/render/healthserver.py /opt/render/healthserver.py
+COPY docker/render/failfast.py /opt/render/failfast.py
+
+RUN chmod 0755 /opt/render/entrypoint.sh /opt/render/ctfd-start.sh \
+                /opt/render/jupyter-start.sh /opt/render/healthserver.py \
+                /opt/render/failfast.py \
+    && chmod 0644 /opt/render/nginx.conf.template /opt/ctfd-ca/tidb-ca.pem \
+    && chmod 0644 /etc/supervisor/supervisord.conf \
+    && chmod 0755 /opt/ctfd-bootstrap/bootstrap.py
+
+# Safe defaults. SECRET_KEY, DATABASE_URL and JUPYTER_TOKEN are supplied at
+# runtime as Render environment variables/secrets and are never baked in.
+# REVERSE_PROXY = x_for, x_proto, x_host, x_port, x_prefix:
+#   nginx sets X-Forwarded-Prefix=/ctf, sends no X-Forwarded-Port, so the
+#   prefix is trusted and the port header is not.
+ENV PORT=10000 \
+    APPLICATION_ROOT=/ctf \
+    REVERSE_PROXY=1,1,1,0,1 \
+    WORKERS=1 \
+    WORKER_CLASS=gevent \
+    SAFE_MODE=true \
+    UPLOAD_FOLDER=/data/uploads \
+    LOG_FOLDER=/data/logs \
+    TRUSTED_HOSTS=localhost,127.0.0.1 \
+    JUPYTER_ROOT_DIR=/home/jovyan/work \
+    JUPYTER_PORT=8888 \
+    CTFD_PORT=8000 \
+    PYTHONUNBUFFERED=1
+
+# Only the nginx port is public. 8000 (CTFd) and 8888 (JupyterLab) bind to
+# 127.0.0.1 inside the container and are deliberately not exposed.
+EXPOSE 10000
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=150s --retries=3 \
+    CMD ["python", "/opt/render/healthserver.py", "--check"]
+
+ENTRYPOINT ["/opt/render/entrypoint.sh"]

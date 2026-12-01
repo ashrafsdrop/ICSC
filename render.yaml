@@ -1,0 +1,56 @@
+# Render Blueprint for the combined JupyterLab + CTFd service.
+#
+# This file is a template, not applied automatically: create a NEW Blueprint
+# instance from it (or copy these values into the existing service) and verify
+# it before switching production. See docs/render-combined.md.
+#
+# Notes:
+# * `plan: starter` (or larger) is mandatory: persistent disks are not
+#   available on the Free plan.
+# * Only /data is persistent. It holds CTFd uploads/logs and the notebook
+#   working directory (/data/work, exposed as /home/jovyan/work).
+# * Secrets are `sync: false`: set their values in the Render dashboard, never
+#   in this file.
+
+services:
+  - type: web
+    name: icsc-jupyter-ctfd
+    runtime: docker
+    dockerfilePath: ./Dockerfile.render
+    dockerContext: .
+    plan: starter
+    healthCheckPath: /healthz
+    maxShutdownDelaySeconds: 45
+    disk:
+      name: icsc-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: JUPYTER_TOKEN
+        sync: false
+      # Optional: a passlib hash to allow password login in addition to the
+      # token. Generate with: python -c "from jupyter_server.auth import passwd; print(passwd())"
+      - key: JUPYTER_PASSWORD_HASH
+        sync: false
+      # Replace with the service's actual onrender.com hostname (and any custom
+      # domain). CTFd rejects other Host headers with HTTP 400.
+      - key: TRUSTED_HOSTS
+        value: render-vm-8sn1.onrender.com,localhost,127.0.0.1
+      - key: APPLICATION_ROOT
+        value: /ctf
+      - key: REVERSE_PROXY
+        value: 1,1,1,0,1
+      - key: WORKERS
+        value: "1"
+      - key: SAFE_MODE
+        value: "true"
+      - key: UPLOAD_FOLDER
+        value: /data/uploads
+      - key: LOG_FOLDER
+        value: /data/logs
