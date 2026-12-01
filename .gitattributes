@@ -1,0 +1,14 @@
+# Keep scripts and configuration LF in the repository and in every checkout.
+# CRLF in a shebang line makes a script unrunnable inside the Linux image
+# ("bad interpreter: /bin/bash^M"), which is easy to hit on Windows.
+* text=auto
+
+*.sh       text eol=lf
+*.py       text eol=lf
+*.conf     text eol=lf
+*.template text eol=lf
+Dockerfile text eol=lf
+Dockerfile.render text eol=lf
+*.yml      text eol=lf
+*.yaml     text eol=lf
+.pem       text eol=lf
