@@ -109,7 +109,7 @@ RUN set -eu; \
     if [ -n "$pyc" ]; then echo "ERROR: stray bytecode in image: $pyc" >&2; exit 1; fi; \
     for f in /opt/render/entrypoint.sh /opt/render/ctfd-start.sh \
              /opt/render/jupyter-start.sh /opt/render/nginx.conf.template \
-             /opt/render/supervisord.conf /opt/render/healthserver.py \
+             /etc/supervisor/supervisord.conf /opt/render/healthserver.py \
              /opt/render/failfast.py; do \
         if grep -q "$(printf '\r')" "$f"; then \
             echo "ERROR: CRLF line endings in $f" >&2; exit 1; \

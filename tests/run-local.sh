@@ -20,6 +20,12 @@ HOST_PORT="${HOST_PORT:-18080}"
 ART=tests/.artifacts
 KEEP="${KEEP:-0}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
+# Host Python used by the integration scripts. Override on systems where the
+# interpreter is only available as python3 or python.exe (Git Bash on Windows).
+PYTHON="${PYTHON:-python}"
+if ! command -v "$PYTHON" >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+  PYTHON=python3
+fi
 JUPYTER_TOKEN="integration-jupyter-token-0123456789"
 CTF_ADMIN_PASSWORD='IntegrationAdmin!23'
 BASE_URL="http://127.0.0.1:${HOST_PORT}"
@@ -195,7 +201,7 @@ done
 echo "==> integration"
 BASE_URL="$BASE_URL" JUPYTER_TOKEN="$JUPYTER_TOKEN" \
   CTF_ADMIN_PASSWORD="$CTF_ADMIN_PASSWORD" STATE_PATH="$ART/state.json" \
-  python tests/integration.py
+  "$PYTHON" tests/integration.py
 
 echo "==> persistence: write a notebook file, restart, verify"
 curl -fsS -X PUT \
@@ -213,7 +219,7 @@ if ! wait_for_health; then
   exit 1
 fi
 BASE_URL="$BASE_URL" JUPYTER_TOKEN="$JUPYTER_TOKEN" STATE_PATH="$ART/state.json" \
-  python tests/post_restart.py
+  "$PYTHON" tests/post_restart.py
 
 echo "==> graceful shutdown (SIGTERM to PID 1, with a running kernel)"
 # A live kernel is the slowest thing JupyterLab has to tear down, so test the
@@ -260,17 +266,35 @@ if ! wait_for_health; then
   exit 1
 fi
 
+# Pin this case to RUNNING. wait_for_health may return while a program is still
+# STARTING (the health aggregator accepts STARTING), and a death during
+# STARTING takes supervisord's BACKOFF path instead of EXITED. The BACKOFF path
+# has its own deterministic test below.
+ctfd_state=""
+for _ in $(seq 1 60); do
+  ctfd_state=$(MSYS2_ARG_CONV_EXCL='*' docker exec "$APP" $ctl status ctfd 2>/dev/null \
+    | awk '{print $2}' | tr -d '\r')
+  [ "$ctfd_state" = "RUNNING" ] && break
+  sleep 1
+done
+if [ "$ctfd_state" != "RUNNING" ]; then
+  echo "!! CTFd never reached RUNNING (state '${ctfd_state}')" >&2
+  docker logs "$APP" >"$ART/failfast-boot.log" 2>&1 || true
+  tail -60 "$ART/failfast-boot.log" >&2
+  exit 1
+fi
+
 # Ask supervisord for CTFd's PID (the gunicorn master) and SIGKILL it. This is
 # exact; scanning /proc is fragile because this command line also mentions
 # gunicorn and dash/sh handle NUL escapes inconsistently.
 # MSYS2_ARG_CONV_EXCL stops Git Bash on Windows from rewriting the in-container
 # absolute path into a host path; it is a no-op elsewhere.
-ctfd_pid=$(MSYS2_ARG_CONV_EXCL='*' docker exec "$APP" supervisorctl -c /etc/supervisor/supervisord.conf pid ctfd | tr -d '\r\n')
+ctfd_pid=$(MSYS2_ARG_CONV_EXCL='*' docker exec "$APP" $ctl pid ctfd | tr -d '\r\n')
 if ! [[ "$ctfd_pid" =~ ^[0-9]+$ ]]; then
   echo "!! could not determine the CTFd pid (got '${ctfd_pid}')" >&2
   exit 1
 fi
-echo "    killing CTFd pid ${ctfd_pid}"
+echo "    killing CTFd pid ${ctfd_pid} while RUNNING"
 docker exec "$APP" sh -c "kill -9 ${ctfd_pid}"
 
 for _ in $(seq 1 45); do
@@ -290,6 +314,110 @@ if grep -q "exiting non-zero so Render restarts" "$ART/failfast.log"; then
   echo "PASS  the failure is reported in the container log"
 else
   echo "FAIL  the fatal path was not logged" >&2
+  exit 1
+fi
+
+echo "==> fail-fast: a CTFd death during startup (BACKOFF) also exits 70"
+# Deterministically reproduce the regression: boot a fresh container and
+# SIGKILL CTFd before startsecs=10 elapses. supervisord reports this as
+# PROCESS_STATE_BACKOFF, never PROCESS_STATE_EXITED. (A `supervisorctl start`
+# would wait for RUNNING, so it cannot be used to create this window.)
+docker rm -f "$APP" >/dev/null
+start_app
+
+# Wait for the event listener itself to be RUNNING so the BACKOFF event cannot
+# be missed, but do not wait for the applications: CTFd must still be STARTING.
+listener_state=""
+for _ in $(seq 1 100); do
+  listener_state=$(MSYS2_ARG_CONV_EXCL='*' docker exec "$APP" $ctl status failfast 2>/dev/null \
+    | awk '{print $2}' | tr -d '\r')
+  [ "$listener_state" = "RUNNING" ] && break
+  sleep 0.1
+done
+ctfd_pid=""
+ctfd_state=""
+for _ in $(seq 1 100); do
+  ctfd_pid=$(MSYS2_ARG_CONV_EXCL='*' docker exec "$APP" $ctl pid ctfd 2>/dev/null \
+    | tr -d '\r\n')
+  ctfd_state=$(MSYS2_ARG_CONV_EXCL='*' docker exec "$APP" $ctl status ctfd 2>/dev/null \
+    | awk '{print $2}' | tr -d '\r')
+  if [[ "$ctfd_pid" =~ ^[0-9]+$ ]] && [ "$ctfd_state" = "STARTING" ]; then break; fi
+  sleep 0.1
+done
+if [ "$listener_state" != "RUNNING" ] \
+   || ! [[ "$ctfd_pid" =~ ^[0-9]+$ ]] || [ "$ctfd_state" != "STARTING" ]; then
+  echo "!! could not catch CTFd in STARTING (listener '${listener_state}', pid '${ctfd_pid}', state '${ctfd_state}')" >&2
+  docker logs "$APP" >"$ART/failfast-backoff-boot.log" 2>&1 || true
+  tail -40 "$ART/failfast-backoff-boot.log" >&2
+  exit 1
+fi
+echo "    killing CTFd pid ${ctfd_pid} while ${ctfd_state}"
+docker exec "$APP" sh -c "kill -9 ${ctfd_pid}"
+
+for _ in $(seq 1 45); do
+  if [ "$(docker inspect -f '{{.State.Running}}' "$APP")" != "true" ]; then break; fi
+  sleep 1
+done
+exit_code=$(docker inspect -f '{{.State.ExitCode}}' "$APP")
+docker logs "$APP" >"$ART/failfast-backoff.log" 2>&1 || true
+if [ "$exit_code" = "70" ]; then
+  echo "PASS  a CTFd death during STARTING/BACKOFF terminates the container with exit code 70"
+else
+  echo "FAIL  expected exit code 70, got ${exit_code}" >&2
+  tail -40 "$ART/failfast-backoff.log" >&2
+  exit 1
+fi
+if grep -q "PROCESS_STATE_BACKOFF" "$ART/failfast-backoff.log"; then
+  echo "PASS  the BACKOFF event was the trigger"
+else
+  echo "FAIL  the container exited but not via PROCESS_STATE_BACKOFF" >&2
+  tail -40 "$ART/failfast-backoff.log" >&2
+  exit 1
+fi
+
+echo "==> fail-fast: kill JupyterLab, the container must exit non-zero"
+docker rm -f "$APP" >/dev/null
+start_app
+if ! wait_for_health; then
+  echo "!! container did not become healthy after start" >&2
+  docker logs "$APP" >"$ART/failfast-jupyter-boot.log" 2>&1 || true
+  tail -60 "$ART/failfast-jupyter-boot.log" >&2
+  exit 1
+fi
+
+jupyter_state=""
+for _ in $(seq 1 60); do
+  jupyter_state=$(MSYS2_ARG_CONV_EXCL='*' docker exec "$APP" $ctl status jupyter 2>/dev/null \
+    | awk '{print $2}' | tr -d '\r')
+  [ "$jupyter_state" = "RUNNING" ] && break
+  sleep 1
+done
+jupyter_pid=$(MSYS2_ARG_CONV_EXCL='*' docker exec "$APP" $ctl pid jupyter | tr -d '\r\n')
+if [ "$jupyter_state" != "RUNNING" ] || ! [[ "$jupyter_pid" =~ ^[0-9]+$ ]]; then
+  echo "!! could not determine the JupyterLab pid/state (pid '${jupyter_pid}', state '${jupyter_state}')" >&2
+  exit 1
+fi
+echo "    killing JupyterLab pid ${jupyter_pid} while ${jupyter_state}"
+docker exec "$APP" sh -c "kill -9 ${jupyter_pid}"
+
+for _ in $(seq 1 45); do
+  if [ "$(docker inspect -f '{{.State.Running}}' "$APP")" != "true" ]; then break; fi
+  sleep 1
+done
+exit_code=$(docker inspect -f '{{.State.ExitCode}}' "$APP")
+docker logs "$APP" >"$ART/failfast-jupyter.log" 2>&1 || true
+if [ "$exit_code" = "70" ]; then
+  echo "PASS  a dead JupyterLab terminates the container with exit code 70"
+else
+  echo "FAIL  expected exit code 70, got ${exit_code}" >&2
+  tail -40 "$ART/failfast-jupyter.log" >&2
+  exit 1
+fi
+if grep -q "supervised service 'jupyter:jupyter' failed" "$ART/failfast-jupyter.log"; then
+  echo "PASS  the JupyterLab failure is reported in the container log"
+else
+  echo "FAIL  the JupyterLab fatal path was not logged" >&2
+  tail -40 "$ART/failfast-jupyter.log" >&2
   exit 1
 fi
 

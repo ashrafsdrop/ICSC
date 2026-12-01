@@ -3,8 +3,14 @@
 
 supervisord restarts a crashed child a limited number of times. This listener
 watches the event stream and, if a supervised service either exits
-unexpectedly or exhausts its restart budget (FATAL), it writes
-/tmp/gateway-fatal and sends SIGUSR1 to PID 1.
+unexpectedly, dies before it has stayed up for `startsecs` (BACKOFF), or
+exhausts its restart budget (FATAL), it writes /tmp/gateway-fatal and sends
+SIGUSR1 to PID 1.
+
+BACKOFF matters: supervisord only emits PROCESS_STATE_EXITED once a child has
+reached RUNNING. A process that dies while it is still STARTING transitions to
+BACKOFF instead, so without subscribing to that event a SIGKILL during startup
+would be silently retried instead of failing the container.
 
 The entrypoint (PID 1) then shuts the container down with exit code 70, so
 Render treats the instance as failed and restarts/redeploys it. Without this, a
@@ -76,7 +82,11 @@ def main() -> int:
 
         if program in IGNORED_PROGRAMS:
             continue
-        if name == "PROCESS_STATE_FATAL" or (
+        # BACKOFF is an unexpected death during STARTING (supervisord does not
+        # emit EXITED until the child has reached RUNNING). FATAL is an
+        # exhausted restart budget / spawn failure. Both are unrecoverable for
+        # this deployment: Render should restart the whole instance.
+        if name in ("PROCESS_STATE_FATAL", "PROCESS_STATE_BACKOFF") or (
             name == "PROCESS_STATE_EXITED" and not expected
         ):
             message = (

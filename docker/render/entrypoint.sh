@@ -121,11 +121,19 @@ SUPERVISOR_PID=$!
 # listener saw an unrecoverable service failure: forward it too, but exit 70
 # so the platform restarts the instance instead of treating it as a clean stop.
 fatal=0
+stopping=0
 on_stop_signal() {
+    stopping=1
     log "received shutdown signal, stopping services"
     kill -TERM "$SUPERVISOR_PID" 2>/dev/null || true
 }
 on_fatal_signal() {
+    # A child in BACKOFF becomes FATAL when supervisord stops it. If this
+    # instance is already shutting down on purpose, that is not a failure.
+    if [ "$stopping" -eq 1 ]; then
+        log "ignoring fail-fast signal during shutdown"
+        return
+    fi
     fatal=1
     log "fail-fast: stopping services after an unrecoverable service failure"
     kill -TERM "$SUPERVISOR_PID" 2>/dev/null || true

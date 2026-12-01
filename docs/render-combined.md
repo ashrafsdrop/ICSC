@@ -164,10 +164,12 @@ Render's 45 s `maxShutdownDelaySeconds`. `tests/run-local.sh` measures a real
   forwards `TERM` to supervisord; nginx stops accepting, gunicorn drains
   in-flight requests, JupyterLab shuts down cleanly. Exit code 0 (verified).
 - **Fail-fast:** `docker/render/failfast.py` consumes supervisord's event
-  stream. An unexpected child exit or an exhausted restart budget makes it
+  stream. An unexpected child exit, a death before the child reached `RUNNING`
+  (`PROCESS_STATE_BACKOFF`), or an exhausted restart budget (`FATAL`) makes it
   write `/tmp/gateway-fatal` and send `SIGUSR1` to PID 1. The entrypoint then
   exits **70**, so Render restarts the instance instead of serving a half-dead
-  deployment behind a healthy-looking nginx (verified).
+  deployment behind a healthy-looking nginx (verified for both the `RUNNING`
+  and startup/`BACKOFF` paths).
 - **Health:** `/healthz` returns 200 only when supervisord reports `ctfd`,
   `jupyter`, `nginx` and `health` as `RUNNING` **and** CTFd's own
   `/healthcheck` (database + cache) and JupyterLab's `/login` answer 200.
@@ -364,7 +366,7 @@ docker run -i --rm --entrypoint python --env-file .env icsc-combined:test - \
 
 ## What was verified, and what was not
 
-Verified locally (Docker Desktop, 2026-11-30) — see
+Verified locally (Docker Desktop, 2026-12-01) — see
 `tests/run-local.sh` output:
 
 | Area | Result |
@@ -390,7 +392,8 @@ Verified locally (Docker Desktop, 2026-11-30) — see
 | `/healthz` returns 503 while CTFd or JupyterLab is stopped, 200 again after restart | ✅ |
 | Missing/blank required env vars and a reserved `PORT` are refused at boot | ✅ |
 | Image hygiene: no `.env`, `.freebuff`, tests/docs, `.git` or stray `*.pyc` | ✅ |
-| Killing CTFd kills the container with exit 70 and a log line | ✅ |
+| Killing CTFd (while `RUNNING` and during startup/`BACKOFF`) kills the container with exit 70 and a log line | ✅ |
+| Killing JupyterLab kills the container with exit 70 and a log line | ✅ |
 | TiDB connection over verified TLS; wrong CA rejected | ✅ |
 
 Not tested here (needs Render):
