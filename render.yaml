@@ -26,8 +26,9 @@ services:
       mountPath: /data
       sizeGB: 1
     envVars:
-      - key: PORT
-        value: "10000"
+      # PORT is deliberately NOT set here: Render injects its own PORT and
+      # routes traffic to exactly that value. The image defaults to 10000 only
+      # for a manual `docker run`.
       - key: SECRET_KEY
         generateValue: true
       - key: DATABASE_URL
@@ -38,10 +39,13 @@ services:
       # token. Generate with: python -c "from jupyter_server.auth import passwd; print(passwd())"
       - key: JUPYTER_PASSWORD_HASH
         sync: false
-      # Replace with the service's actual onrender.com hostname (and any custom
-      # domain). CTFd rejects other Host headers with HTTP 400.
+      # MUST list this service's own onrender.com hostname plus any custom
+      # domain. CTFd rejects other Host headers with HTTP 400, so check the
+      # real hostname in the dashboard after the first deploy: Render appends a
+      # suffix if the name is already taken. `render-vm-8sn1.onrender.com` is
+      # the OLD JupyterLab service and only matters once the domain is moved.
       - key: TRUSTED_HOSTS
-        value: render-vm-8sn1.onrender.com,localhost,127.0.0.1
+        value: icsc-jupyter-ctfd.onrender.com,render-vm-8sn1.onrender.com,localhost,127.0.0.1
       - key: APPLICATION_ROOT
         value: /ctf
       - key: REVERSE_PROXY

@@ -44,5 +44,5 @@ exec gunicorn 'CTFd:create_app()' \
     --worker-tmp-dir /dev/shm \
     --access-logfile "$ACCESS_LOG" \
     --error-logfile "$ERROR_LOG" \
-    --graceful-timeout 25 \
+    --graceful-timeout 10 \
     --timeout 120

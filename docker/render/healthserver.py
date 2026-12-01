@@ -33,9 +33,12 @@ LISTEN_PORT = 9101
 CTFD_HEALTH_URL = "http://127.0.0.1:8000/healthcheck"
 JUPYTER_HEALTH_URL = "http://127.0.0.1:8888/login"
 
-# Programs that must be RUNNING before this deployment is healthy.
+# Programs that must be alive before this deployment is healthy.
 REQUIRED_PROGRAMS = ("ctfd", "jupyter", "nginx", "health")
-ALLOWED_STATES = {"RUNNING"}
+# STARTING is accepted: the process is alive and doing its startup work, which
+# keeps a slow first boot from looking like a failure. BACKOFF/FATAL/STOPPED/
+# EXITED are rejected, so a crash-looping service is still unhealthy.
+ALLOWED_STATES = {"RUNNING", "STARTING"}
 
 
 def _http_status(url: str, timeout: float = 8.0) -> int | None:

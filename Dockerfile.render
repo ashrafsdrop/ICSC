@@ -19,7 +19,10 @@
 # same working directory (/home/jovyan/work) and the same authentication model
 # (token / password). See docs/render-combined.md for the exact differences.
 
-FROM ctfd/ctfd:3.8.9
+# The base image is pinned by digest so Render's builder, CI and a developer
+# machine all compile against byte-identical layers (supply-chain safety).
+# Update both the tag and the digest deliberately.
+FROM ctfd/ctfd:3.8.9@sha256:84aff1e50b6a6f931b5da90c6f5b7c623ba4583217a9b00e9d4c1b7c53b9739f
 
 USER root
 ARG DEBIAN_FRONTEND=noninteractive
@@ -63,11 +66,12 @@ RUN groupadd --gid 1000 jovyan \
 # /data/{uploads,logs}. Without a disk these directories are just ephemeral
 # container storage, which is safe but not persistent.
 RUN mkdir -p /data/uploads /data/logs /data/work \
+             /data/jupyter/config /data/jupyter/data \
              /opt/render /etc/supervisor/conf.d \
              /home/jovyan/.jupyter /home/jovyan/.local/share/jupyter \
     && ln -sfn /data/work /home/jovyan/work \
     && chown -R 1001:1001 /data/uploads /data/logs \
-    && chown -R 1000:1000 /data/work /home/jovyan
+    && chown -R 1000:1000 /data/work /data/jupyter /home/jovyan
 
 # CTFd/TiDB plumbing, unchanged from the Northflank image.
 COPY config/tidb-ca.pem /opt/ctfd-ca/tidb-ca.pem
@@ -89,6 +93,30 @@ RUN chmod 0755 /opt/render/entrypoint.sh /opt/render/ctfd-start.sh \
     && chmod 0644 /etc/supervisor/supervisord.conf \
     && chmod 0755 /opt/ctfd-bootstrap/bootstrap.py
 
+# Build-time guarantees about the image contents. These fail the build instead
+# of silently shipping secrets, test data or Windows line endings to Render.
+RUN set -eu; \
+    test ! -e /opt/CTFd/.env; \
+    test ! -d /opt/render/tests; \
+    test ! -d /opt/render/docs; \
+    test ! -d /opt/CTFd/.git; \
+    test ! -d /opt/CTFd/.freebuff; \
+    if find / -xdev \( -name '.env' -o -name '.env.*' -o -name '.freebuff' \) -print -quit | grep -q .; then \
+        echo 'ERROR: a .env file or agent metadata leaked into the image' >&2; exit 1; \
+    fi; \
+    pyc=$(find /opt/render /opt/CTFd /opt/ctfd-bootstrap -name '*.pyc' -o \
+               -name '__pycache__' -print -quit); \
+    if [ -n "$pyc" ]; then echo "ERROR: stray bytecode in image: $pyc" >&2; exit 1; fi; \
+    for f in /opt/render/entrypoint.sh /opt/render/ctfd-start.sh \
+             /opt/render/jupyter-start.sh /opt/render/nginx.conf.template \
+             /opt/render/supervisord.conf /opt/render/healthserver.py \
+             /opt/render/failfast.py; do \
+        if grep -q "$(printf '\r')" "$f"; then \
+            echo "ERROR: CRLF line endings in $f" >&2; exit 1; \
+        fi; \
+    done; \
+    echo 'image hygiene checks passed'
+
 # Safe defaults. SECRET_KEY, DATABASE_URL and JUPYTER_TOKEN are supplied at
 # runtime as Render environment variables/secrets and are never baked in.
 # REVERSE_PROXY = x_for, x_proto, x_host, x_port, x_prefix:
@@ -105,6 +133,9 @@ ENV PORT=10000 \
     TRUSTED_HOSTS=localhost,127.0.0.1 \
     JUPYTER_ROOT_DIR=/home/jovyan/work \
     JUPYTER_PORT=8888 \
+    JUPYTER_CONFIG_DIR=/data/jupyter/config \
+    JUPYTER_DATA_DIR=/data/jupyter/data \
+    JUPYTER_RUNTIME_DIR=/tmp/jupyter-runtime \
     CTFD_PORT=8000 \
     PYTHONUNBUFFERED=1
 

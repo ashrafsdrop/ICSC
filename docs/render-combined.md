@@ -36,7 +36,8 @@ builds [`Dockerfile.render`](../Dockerfile.render) instead.
                         │  /data  ← single Render persistent disk   │
                         │    ├── work/      JupyterLab root_dir     │
                         │    ├── uploads/   CTFd challenge files    │
-                        │    └── logs/      CTFd logs               │
+                        │    ├── logs/      CTFd logs               │
+                        │    └── jupyter/   JupyterLab settings/data│
                         └──────────────────┬────────────────────────┘
                                            │ TLS 4000, pinned CA
                                            ▼
@@ -149,10 +150,15 @@ supervisord (`docker/render/supervisord.conf`) starts, restarts and stops:
 
 | Program | User | Start | Stop |
 |---|---|---|---|
-| `ctfd` | 1001 | after DB ping + schema bootstrap + migrations | `TERM`, group, 30 s |
-| `jupyter` | 1000 | — | `TERM`, group, 30 s |
-| `health` | root | — | `TERM`, 10 s |
-| `nginx` | root master | last | `QUIT`, 15 s |
+| `ctfd` | 1001 | after DB ping + schema bootstrap + migrations | `TERM`, group, ≤15 s |
+| `jupyter` | 1000 | — | `TERM`, group, ≤15 s |
+| `health` | root | — | `TERM`, ≤5 s |
+| `nginx` | root master | last | `QUIT`, ≤5 s |
+
+`ctfd` and `jupyter` share priority 10, so they stop **in parallel**. Worst
+case is nginx 5 s + health 5 s + max(ctfd, jupyter) 15 s = **25 s**, inside
+Render's 45 s `maxShutdownDelaySeconds`. `tests/run-local.sh` measures a real
+`docker stop` with a live kernel running and fails if it reaches 45 s.
 
 - **Graceful shutdown:** `docker stop` / Render's SIGTERM reaches PID 1, which
   forwards `TERM` to supervisord; nginx stops accepting, gunicorn drains
@@ -180,6 +186,7 @@ disk only governs uploads, logs and notebooks.
 | `/data/uploads` | CTFd challenge attachments | ✅ with disk |
 | `/data/logs` | CTFd logs | ✅ with disk |
 | `/data/work` | Notebooks (`/home/jovyan/work`) | ✅ with disk |
+| `/data/jupyter/{config,data}` | JupyterLab settings, workspaces, installed extensions (`JUPYTER_CONFIG_DIR`/`JUPYTER_DATA_DIR`) | ✅ with disk |
 | `/opt/CTFd/.data` | CTFd filesystem cache | ❌ disposable |
 | `/tmp` | Jupyter runtime, gunicorn worker tmp | ❌ disposable |
 
@@ -192,7 +199,39 @@ disk only governs uploads, logs and notebooks.
   case, exactly as the Northflank deployment does.
 
 Render mounts the disk as root; the entrypoint fixes ownership
-(`uploads`/`logs` → UID 1001, `work` → UID 1000) before starting anything.
+(`uploads`/`logs` → UID 1001, `work`/`jupyter` → UID 1000) before starting
+anything. It also creates every directory, so an empty fresh disk needs no
+manual setup.
+
+### Moving existing notebooks from the old service
+
+The old JupyterLab service has **no disk**, so notebooks only exist in its
+ephemeral container filesystem (and are lost on every deploy). To carry them
+over:
+
+1. While the old service is still running, download what you need from its
+   file browser (right-click → *Download*) or archive it in a terminal:
+
+   ```bash
+   cd /home/jovyan/work && tar czf /tmp/work.tgz .
+   ```
+
+   then download `/tmp/work.tgz` through the JupyterLab file browser.
+2. Deploy the new service, open `/`, and upload `work.tgz` (or the individual
+   `.ipynb` files) into the file browser, then extract it in a terminal.
+3. The entrypoint **never deletes anything** under `/data`:
+   - It only seeds an *empty* `/data/work` from the image's
+     `/home/jovyan/work`, and only if that is a real non-empty directory.
+   - If such a real directory is found, it is moved to
+     `/home/jovyan/work.image.<UTC timestamp>` rather than deleted, so nothing
+     can be silently destroyed.
+   - Somebody else's data is never overwritten: seeding happens only when
+     `/data/work` is empty.
+
+Any files still in the old container are lost the moment that service is
+retired, so copy them first. Extensions installed ad hoc in the old conda
+environment must be reinstalled (see above); the notebook files themselves are
+plain `.ipynb`/`.py` and work unchanged.
 
 ## Environment variables
 
@@ -292,8 +331,29 @@ bash tests/run-local.sh
 
 It builds the image, starts MySQL + the container, and verifies routing,
 authentication, WebSockets, the CTFd prefix, uploads/downloads, submissions,
-scoring, restart persistence, graceful shutdown and the fail-fast path.
-Artifacts (logs, state) land in `tests/.artifacts/` (gitignored).
+scoring, restart persistence, a custom `PORT`, health-check gating, the
+measured shutdown duration, and the fail-fast path. Artifacts (logs, state)
+land in `tests/.artifacts/` (gitignored).
+
+Deployment audit — cheap, needs no database, safe to run before every deploy:
+
+```bash
+bash tests/audit.sh
+```
+
+It checks that the container refuses to start with `SECRET_KEY`,
+`DATABASE_URL`, `JUPYTER_TOKEN` or `TRUSTED_HOSTS` missing (or `TRUSTED_HOSTS`
+without `127.0.0.1`), that a Render-reserved or non-numeric `PORT` is refused,
+that `$PORT` is really substituted into nginx, that the image contains no
+`.env` files, agent metadata, tests/docs or stray bytecode, that every script
+uses LF line endings, and that the supervisord stop budget exceeds nothing.
+
+Optional Git guard against the two mistakes that pass locally but break this
+image (CRLF in scripts, a staged `.env`):
+
+```bash
+git config core.hooksPath hooks
+```
 
 TiDB connectivity/TLS, read-only (`SELECT 1`, plus a wrong-CA negative test):
 
@@ -325,6 +385,11 @@ Verified locally (Docker Desktop, 2026-11-30) — see
 | `/healthz` aggregation (503 when a component is down) | ✅ |
 | Uploads, notebooks and scores survive a restart | ✅ |
 | Graceful shutdown (`docker stop`) exits 0 with clean child shutdown | ✅ |
+| Shutdown duration measured with a live kernel (< 45 s) | ✅ |
+| A non-default `PORT` (12000) is used by nginx and proxying works | ✅ |
+| `/healthz` returns 503 while CTFd or JupyterLab is stopped, 200 again after restart | ✅ |
+| Missing/blank required env vars and a reserved `PORT` are refused at boot | ✅ |
+| Image hygiene: no `.env`, `.freebuff`, tests/docs, `.git` or stray `*.pyc` | ✅ |
 | Killing CTFd kills the container with exit 70 and a log line | ✅ |
 | TiDB connection over verified TLS; wrong CA rejected | ✅ |
 
@@ -367,6 +432,8 @@ notebooks on separate services — the trade-off this design avoids.
 | Uploads/notebooks vanish after deploy | No disk attached (Free plan), or a different mount path than `/data`. |
 | `CERTIFICATE_VERIFY_FAILED` | Wrong `ssl_ca` path or missing CA; the CA lives at `/opt/ctfd-ca/tidb-ca.pem`. |
 | Container restarts in a loop | `[gateway] supervised service ... failed` in the log; fix the underlying component. |
+| `FATAL: PORT=19099 is reserved by Render` | Render reserves 18012/18013/19099; unset `PORT` so Render assigns one (or pick another). |
+| `FATAL: TRUSTED_HOSTS must include 127.0.0.1` | Add `127.0.0.1` to `TRUSTED_HOSTS` or `/healthz` can never pass. |
 | Slow first request | Free services spin down after 15 idle minutes and take ~1 min to wake. |
 
 ## Security notes

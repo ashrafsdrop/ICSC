@@ -10,20 +10,44 @@
 #
 # supervisord remains the actual process manager for nginx, JupyterLab, CTFd
 # and the health aggregator (see /etc/supervisor/supervisord.conf).
+#
+# This script never deletes user data. The only filesystem moves it makes are
+# into /data (the Render disk) or into a timestamped backup path.
 set -uo pipefail
 
 log() { printf '[gateway] %s\n' "$*" >&2; }
 die() { log "FATAL: $*"; exit 1; }
 
+# --- 1. Configuration ------------------------------------------------------
 PORT="${PORT:-10000}"
 [[ "$PORT" =~ ^[0-9]+$ ]] || die "PORT must be numeric, got '$PORT'"
 (( PORT >= 1 && PORT <= 65535 )) || die "PORT out of range: $PORT"
+case "$PORT" in
+    18012|18013|19099)
+        die "PORT=$PORT is reserved by Render; choose a different PORT"
+        ;;
+esac
 
-# CTFd cannot start without these, and JupyterLab must never start without
-# authentication, so refuse to start the container at all.
-[ -n "${SECRET_KEY:-}" ] || die "SECRET_KEY is not set (CTFd session signing key)"
-[ -n "${DATABASE_URL:-}" ] || die "DATABASE_URL is not set (TiDB Cloud connection string)"
-[ -n "${JUPYTER_TOKEN:-}" ] || die "JUPYTER_TOKEN is not set (JupyterLab authentication token)"
+require() {
+    local name="$1" hint="$2"
+    [ -n "${!name:-}" ] || die "$name is not set ($hint)"
+}
+
+require SECRET_KEY "CTFd session signing key, e.g. openssl rand -base64 48"
+require DATABASE_URL "TiDB connection string, with ssl_ca=/opt/ctfd-ca/tidb-ca.pem"
+require JUPYTER_TOKEN "JupyterLab authentication token, e.g. openssl rand -hex 24"
+require TRUSTED_HOSTS "<service>.onrender.com,localhost,127.0.0.1"
+
+# The in-container health probe and the CTFd start script talk to CTFd on
+# 127.0.0.1, so that host must always be accepted or /healthz can never be 200.
+hosts_squashed="${TRUSTED_HOSTS// /}"
+case ",$hosts_squashed," in
+    *,127.0.0.1,*)
+        ;;
+    *)
+        die "TRUSTED_HOSTS must include 127.0.0.1 for internal health checks (got '${TRUSTED_HOSTS}')"
+        ;;
+esac
 
 if [[ "${DATABASE_URL}" == mysql* && "${DATABASE_URL}" != *ssl_ca=* ]]; then
     log "WARNING: DATABASE_URL has no ssl_ca parameter; TLS verification to TiDB is disabled"
@@ -34,27 +58,51 @@ fi
 if [[ "${REVERSE_PROXY:-}" != *",1" ]]; then
     log "WARNING: REVERSE_PROXY='${REVERSE_PROXY:-}' does not trust X-Forwarded-Prefix (expected 1,1,1,0,1)"
 fi
-case ",${TRUSTED_HOSTS:-}," in
-    *,127.0.0.1,*) : ;;
-    *) log "WARNING: TRUSTED_HOSTS does not include 127.0.0.1; internal health checks will get HTTP 400" ;;
-esac
 
-# --- Persistent data -------------------------------------------------------
+# --- 2. Persistent data ----------------------------------------------------
 # /data is the Render disk mount path. On a service without a disk these are
 # ordinary container directories: still functional, just not persistent.
-mkdir -p /data/uploads /data/logs /data/work
-chown 1001:1001 /data/uploads /data/logs 2>/dev/null || log "WARNING: could not chown /data/uploads,/data/logs"
-chown 1000:1000 /data/work 2>/dev/null || log "WARNING: could not chown /data/work"
-chmod 0770 /data/uploads /data/logs /data/work 2>/dev/null || true
+mkdir -p /data/uploads /data/logs /data/work \
+         /data/jupyter/config /data/jupyter/data
 
-# Notebook working directory. It is a symlink so the path JupyterLab (and the
-# operator) sees stays /home/jovyan/work across image rebuilds.
-mkdir -p /home/jovyan/.jupyter /home/jovyan/.local/share/jupyter
+chown 1001:1001 /data/uploads /data/logs 2>/dev/null \
+    || log "WARNING: could not chown /data/uploads,/data/logs"
+chown 1000:1000 /data/work /data/jupyter 2>/dev/null \
+    || log "WARNING: could not chown /data/work,/data/jupyter"
+chmod 0770 /data/uploads /data/logs /data/work /data/jupyter 2>/dev/null || true
+
+# JupyterLab settings and installed extensions belong to the operator, so they
+# live on the disk too (JUPYTER_CONFIG_DIR / JUPYTER_DATA_DIR, set in the image).
+mkdir -p /data/jupyter/config /data/jupyter/data
+chown -R 1000:1000 /data/jupyter 2>/dev/null || true
+
+# /home/jovyan/work must be the disk. If the image ever contains a real
+# directory there (an older layer, a derived image), seed the empty disk from
+# it once and then MOVE it aside with a timestamp - never delete it.
+if [ -e /home/jovyan/work ] && [ ! -L /home/jovyan/work ]; then
+    if [ -d /home/jovyan/work ] \
+        && [ -n "$(ls -A /home/jovyan/work 2>/dev/null)" ] \
+        && [ -z "$(ls -A /data/work 2>/dev/null)" ]; then
+        log "first boot: seeding /data/work from the image's /home/jovyan/work"
+        cp -a /home/jovyan/work/. /data/work/ 2>/dev/null \
+            || log "WARNING: could not seed /data/work (copy failed)"
+        chown -R 1000:1000 /data/work 2>/dev/null || true
+    fi
+    backup="/home/jovyan/work.image.$(date -u +%Y%m%dT%H%M%SZ)"
+    mv /home/jovyan/work "$backup" 2>/dev/null \
+        && log "moved the image's /home/jovyan/work to ${backup} (nothing deleted)"
+fi
 ln -sfn /data/work /home/jovyan/work
-chown 1000:1000 /home/jovyan /home/jovyan/.jupyter /home/jovyan/.local/share 2>/dev/null || true
 chown -h 1000:1000 /home/jovyan/work 2>/dev/null || true
+mkdir -p /home/jovyan/.jupyter /home/jovyan/.local/share/jupyter
+chown 1000:1000 /home/jovyan /home/jovyan/.jupyter /home/jovyan/.local/share 2>/dev/null || true
 
-# --- nginx ----------------------------------------------------------------
+log "persistent paths: notebooks=/data/work uploads=/data/uploads logs=/data/logs jupyter-settings=/data/jupyter"
+if [ -z "$(ls -A /data/work 2>/dev/null)" ]; then
+    log "NOTE: /data/work is empty. If this is a migration, copy the old JupyterLab files in first (see docs/render-combined.md)."
+fi
+
+# --- 3. nginx --------------------------------------------------------------
 # Only the public port is templated; everything else in the file is nginx
 # syntax, so envsubst is restricted to exactly PORT.
 envsubst '$PORT' < /opt/render/nginx.conf.template > /etc/nginx/nginx.conf \
@@ -62,7 +110,7 @@ envsubst '$PORT' < /opt/render/nginx.conf.template > /etc/nginx/nginx.conf \
 /usr/sbin/nginx -t -c /etc/nginx/nginx.conf || die "nginx configuration test failed"
 log "nginx will listen on 0.0.0.0:${PORT}; JupyterLab on 127.0.0.1:${JUPYTER_PORT:-8888}; CTFd on 127.0.0.1:${CTFD_PORT:-8000}"
 
-# --- Supervise ------------------------------------------------------------
+# --- 4. Supervise ----------------------------------------------------------
 rm -f /tmp/gateway-fatal
 
 /usr/bin/supervisord -c /etc/supervisor/supervisord.conf -n &

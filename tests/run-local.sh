@@ -139,6 +139,59 @@ if not probe(10000):
 print('PASS  only 10000/tcp is reachable; 8000 and 8888 refuse')
 "
 
+echo "==> a non-default PORT is honoured"
+PORT_APP=icsc-combined-port
+PORT_HOST=18083
+docker rm -f "$PORT_APP" >/dev/null 2>&1 || true
+docker run -d --name "$PORT_APP" --network "$NET" \
+  -p "127.0.0.1:${PORT_HOST}:12000" \
+  -v "${VOL}:/data" \
+  -e PORT=12000 \
+  -e SECRET_KEY="integration-secret-key-only-for-tests-0123456789" \
+  -e DATABASE_URL="mysql+pymysql://root:integration@${DB}:3306/ctfd?charset=utf8mb4" \
+  -e TRUSTED_HOSTS="127.0.0.1,localhost" \
+  -e JUPYTER_TOKEN="$JUPYTER_TOKEN" \
+  "$IMAGE" >/dev/null
+port_ok=0
+for _ in $(seq 1 60); do
+  if curl -fsS -o /dev/null "http://127.0.0.1:${PORT_HOST}/healthz" 2>/dev/null; then port_ok=1; break; fi
+  sleep 2
+done
+if [ "$port_ok" = "1" ] \
+   && docker exec "$PORT_APP" sh -c 'grep -q "listen 12000" /etc/nginx/nginx.conf' \
+   && curl -fsS -o /dev/null "http://127.0.0.1:${PORT_HOST}/ctf/healthcheck" 2>/dev/null; then
+  echo "PASS  PORT=12000 is used by nginx and proxying works"
+else
+  echo "FAIL  PORT=12000 was not honoured" >&2
+  docker logs "$PORT_APP" >"$ART/port.log" 2>&1 || true
+  tail -40 "$ART/port.log" >&2
+  exit 1
+fi
+docker rm -f "$PORT_APP" >/dev/null 2>&1 || true
+
+echo "==> health check detects each application failing"
+ctl="supervisorctl -c /etc/supervisor/supervisord.conf"
+for program in ctfd jupyter; do
+  MSYS2_ARG_CONV_EXCL='*' docker exec "$APP" $ctl stop "$program" >/dev/null
+  unhealthy=0
+  for _ in $(seq 1 10); do
+    if ! curl -fsS -o /dev/null "${BASE_URL}/healthz" 2>/dev/null; then unhealthy=1; break; fi
+    sleep 1
+  done
+  if [ "$unhealthy" = "1" ]; then
+    echo "PASS  /healthz reports 503 while ${program} is stopped"
+  else
+    echo "FAIL  /healthz stayed healthy while ${program} was stopped" >&2
+    exit 1
+  fi
+  MSYS2_ARG_CONV_EXCL='*' docker exec "$APP" $ctl start "$program" >/dev/null
+  if ! wait_for_health 60; then
+    echo "FAIL  /healthz did not recover after restarting ${program}" >&2
+    exit 1
+  fi
+  echo "PASS  /healthz recovers after ${program} restarts"
+done
+
 echo "==> integration"
 BASE_URL="$BASE_URL" JUPYTER_TOKEN="$JUPYTER_TOKEN" \
   CTF_ADMIN_PASSWORD="$CTF_ADMIN_PASSWORD" STATE_PATH="$ART/state.json" \
@@ -162,9 +215,23 @@ fi
 BASE_URL="$BASE_URL" JUPYTER_TOKEN="$JUPYTER_TOKEN" STATE_PATH="$ART/state.json" \
   python tests/post_restart.py
 
-echo "==> graceful shutdown (SIGTERM to PID 1)"
+echo "==> graceful shutdown (SIGTERM to PID 1, with a running kernel)"
+# A live kernel is the slowest thing JupyterLab has to tear down, so test the
+# shutdown budget with one running.
+curl -fsS -X POST -H "Authorization: token ${JUPYTER_TOKEN}" \
+  -H "Content-Type: application/json" -d '{}' \
+  "${BASE_URL}/api/kernels" >/dev/null 2>&1 || echo "NOTE  could not start a kernel before shutdown"
+started_at=$(date +%s)
 docker stop -t 45 "$APP" >/dev/null
+finished_at=$(date +%s)
+shutdown_seconds=$((finished_at - started_at))
 exit_code=$(docker inspect -f '{{.State.ExitCode}}' "$APP")
+if [ "$shutdown_seconds" -lt 45 ]; then
+  echo "PASS  shutdown completed in ${shutdown_seconds}s (< 45s Render allowance)"
+else
+  echo "FAIL  shutdown took ${shutdown_seconds}s (Render allows 45s)" >&2
+  exit 1
+fi
 docker logs "$APP" >"$ART/shutdown.log" 2>&1 || true
 if [ "$exit_code" = "0" ]; then
   echo "PASS  graceful shutdown exited 0"

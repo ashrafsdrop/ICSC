@@ -1,9 +1,10 @@
 # Keep the build context small and never ship local secrets/state.
 
-# Secrets and local environment
+# Secrets and local environment. Nothing here may reach the image.
 .env
 .env.*
-!.env.example
+*.local
+.ctfd_secret_key
 
 # Local data / backups
 backups/
@@ -14,11 +15,13 @@ uploads/
 *.sqlite3
 *.db
 
-# Git / editors
+# Git / editors / agent metadata
 .git/
 .gitignore
+.gitattributes
 .vscode/
 .idea/
+.freebuff/
 
 # Docs and local-only tooling are not needed in the runtime image
 docs/
@@ -26,6 +29,11 @@ README.md
 *.md
 tests/
 render.yaml
+
+# Python bytecode from local testing
+__pycache__/
+*.pyc
+.pytest_cache/
 scripts/*.ps1
 scripts/*.sh
 scripts/health-check.*

@@ -28,7 +28,8 @@ https://<service>.onrender.com/healthz -> aggregated health
 
 - Build file: `Dockerfile.render` (the Northflank `Dockerfile` is unchanged).
 - Database: the same TiDB Cloud database, same bootstrap and pinned CA.
-- Persistence: one Render disk at `/data` (uploads, logs, notebooks).
+- Persistence: one Render disk at `/data` (uploads, logs, notebooks, Jupyter
+  settings).
 - Process management: supervisord, graceful shutdown, fail-fast on a dead
   service (exit 70), `/healthz` that is 200 only when everything works.
 - Seamless RESTART/deploy behaviour and Render dashboard steps:
@@ -36,7 +37,8 @@ https://<service>.onrender.com/healthz -> aggregated health
 
 ```bash
 docker build -f Dockerfile.render -t icsc-combined .
-bash tests/run-local.sh        # full local integration suite (throwaway MySQL)
+bash tests/audit.sh           # fast deployment audit (no database needed)
+bash tests/run-local.sh       # full local integration suite (throwaway MySQL)
 ```
 
 > **Security notice:** the TiDB password was shared in plain text during setup.
