@@ -1,24 +1,51 @@
-# CTFd 3.8.9 on Northflank + TiDB Cloud
+# CTFd 3.8.9 + TiDB Cloud Serverless
 
-A small, reproducible CTFd deployment for a club-sized event (20–30 players),
-built from this Git repository and hosted on **Northflank**.
+A small, reproducible CTFd deployment for a club-sized event (20–30 players).
+The repository now has two deployment images:
+
+- **Northflank** — the original `Dockerfile`, `docker-compose.yml` and
+  `docker/northflank-entrypoint.sh`; unchanged.
+- **Standalone Render** — `Dockerfile.render-ctfd` and `render.yaml`; CTFd 3.8.9
+  at `/`, one Web Service, no JupyterLab/nginx/supervisor/Redis/PostgreSQL and
+  no persistent disk.
+
+Both use the same **TiDB Cloud Serverless** database, the same idempotent
+schema bootstrap and the same pinned CA. All durable state is in TiDB; uploads
+and logs are ephemeral by design.
 
 - **CTFd 3.8.9** — official `ctfd/ctfd:3.8.9` image, non-root UID 1001.
-- **Northflank** — builds `Dockerfile` from Git, terminates HTTPS, runs a
-  container-local CMD health check, and hosts one container.
-- **TiDB Cloud Serverless** — all relational state, MySQL protocol over TLS with
-  a pinned CA. Not a Northflank addon, no Redis.
 - **Google Drive** — challenge artifacts are linked, never uploaded to CTFd.
 - **Vercel** — web-category challenges run as separate deployments and are
   linked from CTFd.
-- **No persistent volume** — uploads/logs are ephemeral by design; backups are
-  database-only.
 
-## Alternative: JupyterLab + CTFd on one Render Web Service
+## Standalone CTFd on Render (active)
 
-This repository also contains a self-contained image that serves **JupyterLab
-on `/` and CTFd on `/ctf/`** from a single Render Web Service, with nginx as the
-only public listener:
+The active Render deployment serves **CTFd at `/`** from one Docker Web Service:
+
+```text
+https://<service>.onrender.com/       -> CTFd 3.8.9
+https://<service>.onrender.com/healthz -> 200 ready / 503 unavailable
+```
+
+- Build file: `Dockerfile.render-ctfd`; Blueprint: `render.yaml`.
+- Database: existing TiDB Cloud Serverless, MySQL protocol over verified TLS.
+- No persistent disk: uploads/logs live under `/tmp/ctfd/` and are lost on
+  restart/redeploy/spin-down. TiDB holds users, challenges, flags and scores.
+- Gunicorn binds `0.0.0.0:$PORT` (Render-injected; never hardcoded).
+- `/healthz` uses CTFd's cached health checks and returns 503 when unavailable.
+- Render dashboard settings, environment variables, TLS details, memory notes
+  and limitations: **[docs/render-ctfd.md](docs/render-ctfd.md)**.
+
+```bash
+docker build -f Dockerfile.render-ctfd -t icsc-ctfd .
+bash tests/audit-ctfd.sh           # fast audit (no database needed)
+bash tests/run-local-ctfd.sh       # root URL + API + SIGTERM + memory test
+```
+
+## Legacy alternative: JupyterLab + CTFd on one Render Web Service
+
+The older combined image serves **JupyterLab on `/` and CTFd on `/ctf/`** from a
+single Render Web Service, with nginx as the only public listener:
 
 ```text
 https://<service>.onrender.com/      -> JupyterLab  (127.0.0.1:8888)
@@ -32,27 +59,29 @@ https://<service>.onrender.com/healthz -> aggregated health
   settings).
 - Process management: supervisord, graceful shutdown, fail-fast on a dead
   service (exit 70), `/healthz` that is 200 only when everything works.
-- Seamless RESTART/deploy behaviour and Render dashboard steps:
-  **[docs/render-combined.md](docs/render-combined.md)**.
+- It is retained for reference; `render.yaml` now targets the standalone CTFd
+  image. See **[docs/render-combined.md](docs/render-combined.md)**.
 
 ```bash
 docker build -f Dockerfile.render -t icsc-combined .
-bash tests/audit.sh           # fast deployment audit (no database needed)
-bash tests/run-local.sh       # full local integration suite (throwaway MySQL)
+bash tests/audit.sh           # combined-image audit (no database needed)
+bash tests/run-local.sh       # combined local integration suite
 ```
 
 > **Security notice:** the TiDB password was shared in plain text during setup.
-> **Rotate it now** in the TiDB Cloud console, then update the Northflank secret
-> and `.env`. See [docs/security.md](docs/security.md).
+> **Rotate it now** in the TiDB Cloud console, then update the Northflank
+> secret, the Render `DATABASE_URL` secret and `.env`. See
+> [docs/security.md](docs/security.md).
 
 ## Architecture
 
 ```text
-players ──HTTPS──► Northflank (CTFd container from Git)
-                        │
-                        ├── TLS 4000 ──► TiDB Cloud Serverless (ctfd DB)
-                        ├── link ──────► Google Drive (files)
-                        └── link ──────► Vercel (web challenges)
+players ──HTTPS──► Render (standalone CTFd)  or  Northflank (CTFd)
+                        │                              │
+                        └──────────┬───────────────────┘
+                                   ├── TLS 4000 ──► TiDB Cloud Serverless (ctfd DB)
+                                   ├── link ──────► Google Drive (files)
+                                   └── link ──────► Vercel (web challenges)
 ```
 
 Only CTFd is public. TiDB is reachable only over verified TLS. Challenge files
@@ -60,10 +89,13 @@ and web challenges are outside the CTFd host, so there is no volume to manage.
 
 ## Status: what was verified, and what was not
 
-The database layer and repository files were tested against the **real TiDB
-cluster** from this package. **Docker is not installed on the build machine**, so
-the image has not been built locally, and **no Northflank service has been
-created or deployed**.
+The original Northflank database layer and repository files were tested against
+the **real TiDB cluster** from this package. The standalone Render image was
+subsequently built and exercised locally with a throwaway MySQL database; its
+root URL, setup/login/registration, API, health, SIGTERM and 512 MB memory
+behaviour are covered by `tests/run-local-ctfd.sh`. Production TiDB is only
+touched by the read-only TLS check. No Render or Northflank service is created
+or deployed by this repository's tests.
 
 | Area | Status |
 |---|---|
@@ -75,13 +107,15 @@ created or deployed**.
 | Dedicated `ctfd` database created and initialised | ✅ verified |
 | Bootstrap script idempotency (create + re-run no-op) | ✅ verified |
 | Dockerfile / entrypoint wrapper syntax and logic review | ✅ reviewed |
-| `docker build` of the Northflank image | ⚠️ not run (no Docker) |
+| `docker build` of the standalone Render image | ✅ run locally |
+| Standalone Render root URL, API, health, SIGTERM, 512 MB test | ✅ run locally |
+| `docker build` of the Northflank image | ⚠️ not re-run here; Northflank files unchanged |
 | Northflank service creation and live deploy | ⚠️ not run (no account access) |
-| `backup`/`restore` against a live container | ⚠️ not run (no Docker) |
+| `backup`/`restore` against a live container | ⚠️ not re-run here |
 
 Full evidence: [docs/verification.md](docs/verification.md).
 
-## Deploy to Northflank (primary path)
+## Deploy to Northflank (original path)
 
 1. Push the **contents of `ctfd-northflank/`** as a Git repository root. The
    `Dockerfile`, `config/tidb-ca.pem`, `scripts/bootstrap-tidb.py`, and both
@@ -196,15 +230,19 @@ Full runbook: [docs/backup-recovery.md](docs/backup-recovery.md).
 ```text
 ctfd-northflank/
 ├─ Dockerfile                     Northflank image (CA + bootstrap + wrapper)
-├─ Dockerfile.render              combined JupyterLab + CTFd image for Render
-├─ render.yaml                    Render Blueprint for the combined service
-├─ .dockerignore                  keeps .env, backups and docs out of the image
+├─ Dockerfile.render-ctfd         standalone Render CTFd image (active)
+├─ Dockerfile.render              legacy combined JupyterLab + CTFd image
+├─ render.yaml                    Render Blueprint for standalone CTFd
+├─ .dockerignore                  keeps .env, backups and docs out of images
 ├─ docker/northflank-entrypoint.sh wait for TiDB → bootstrap → CTFd entrypoint
-├─ docker/healthcheck.py          CMD probe against 127.0.0.1/healthcheck
-├─ docker/render/                 entrypoint, nginx gateway, supervisord,
+├─ docker/healthcheck.py          Northflank CMD probe
+├─ docker/render-ctfd/            Render entrypoint, /healthz wrapper, probe
+├─ docker/render/                 legacy combined entrypoint, nginx, supervisor,
 │                                 health aggregator, fail-fast listener
 ├─ tests/                         local integration + persistence + TiDB TLS
-├─ docker-compose.yml             optional local stack
+├─ tests/run-local-ctfd.sh        standalone Render integration + memory test
+├─ tests/audit-ctfd.sh            standalone Render deployment audit
+├─ docker-compose.yml             optional local Northflank-style stack
 ├─ .env.example                   template (placeholders only)
 ├─ .env                           REAL secrets — gitignored, never commit
 ├─ config/tidb-ca.pem             pinned ISRG Root X1 CA
@@ -216,12 +254,13 @@ ctfd-northflank/
 │  ├─ backup.ps1 / backup.sh      TiDB dump (+ optional uploads) + manifest
 │  └─ restore.ps1 / restore.sh    verify → safety dump → restore → health
 └─ docs/
-   ├─ northflank.md               Git → Northflank deployment (primary)
+   ├─ render-ctfd.md              standalone CTFd on Render (active)
+   ├─ northflank.md               Git → Northflank deployment
    ├─ architecture.md             components, data flow, TiDB compatibility
    ├─ deployment.md               local deployment, reverse proxy, upgrades
    ├─ backup-recovery.md          backup/restore/DR runbook
    ├─ security.md                 threat model, hardening, incident response
-   ├─ render-combined.md          JupyterLab + CTFd on one Render service
+   ├─ render-combined.md          legacy JupyterLab + CTFd Render service
    ├─ verification.md             exactly what was tested (and what was not)
    └─ 00-decision-report.md       decision trail + Northflank revision
 ```

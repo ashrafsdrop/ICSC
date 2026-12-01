@@ -4,9 +4,9 @@
 Runs inside the built image so it uses the same pinned CA
 (/opt/ctfd-ca/tidb-ca.pem) and the same DATABASE_URL the deployment uses:
 
-    docker run --rm --env-file .env \
-        -v "$PWD/tests:/tests:ro" icsc-combined:test \
-        python /tests/tidb-tls-check.py
+    docker run --rm --entrypoint python --env-file .env \
+        -v "$PWD/tests:/tests:ro" icsc-ctfd:test \
+        /tests/tidb-tls-check.py
 
 It performs SELECT 1 only: no schema changes, no writes. A second connection
 with a deliberately wrong CA must fail, proving certificate verification is

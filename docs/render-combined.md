@@ -1,4 +1,10 @@
-# JupyterLab + CTFd on one Render Web Service
+# JupyterLab + CTFd on one Render Web Service (legacy)
+
+> **Status:** this is the legacy combined image. The active
+> [`render.yaml`](../render.yaml) now deploys standalone CTFd with
+> [`Dockerfile.render-ctfd`](../Dockerfile.render-ctfd); see
+> [render-ctfd.md](render-ctfd.md). The combined files remain for reference and
+> can still be deployed manually with the settings below.
 
 This document describes the **combined Render image**: one Render Web Service, one
 public HTTPS domain, one exposed port, with
@@ -289,9 +295,12 @@ Render builds from Git. `Dockerfile.render` must be at the repository root and
 7. Deploy, open `https://<new-service>.onrender.com/` (JupyterLab) and
    `/ctf/` (CTFd). Run the checks in *Verification*.
 
-Alternatively, `render.yaml` in the repository describes the same service
-(`plan: starter`, disk, health check, env vars with `sync: false`). A Blueprint
-creates a **new** service; it does not modify the existing one.
+Alternatively, the combined Blueprint used to live in `render.yaml`
+(`plan: starter`, disk, health check, env vars with `sync: false`). The active
+`render.yaml` now targets standalone CTFd, so create the combined service
+manually with the settings above or restore the previous `render.yaml` from Git
+history. A Blueprint creates a **new** service; it does not modify the existing
+one.
 
 ### Step 3 — switch the existing service over
 

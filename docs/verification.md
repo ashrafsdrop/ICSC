@@ -2,9 +2,14 @@
 
 **Date:** 2026-12-01
 **Scope:** CTFd 3.8.9 + TiDB Cloud, packaged for Northflank (Git → Dockerfile).
-**Verdict:** the **database layer is verified**; the **container image and the
-Northflank deployment are not** (Docker is not installed here and no Northflank
-account/service was available).
+**Verdict:** the **database layer is verified**; the **Northflank image and
+deployment were not re-run** in this record (no Northflank account/service was
+available). Docker became available during later standalone Render work.
+
+> **Standalone Render:** its build, root-URL integration, health, SIGTERM,
+> no-disk, concurrency and 512 MB memory checks are recorded in
+> [render-ctfd.md](render-ctfd.md#verified-locally). This page remains the
+> Northflank-specific verification record.
 
 This page records exactly what was run, against what, and what remains.
 
@@ -18,7 +23,7 @@ This page records exactly what was run, against what, and what remains.
 | Database | `ctfd`, `utf8mb4` / `utf8mb4_unicode_ci` |
 | TLS CA | `config/tidb-ca.pem` (ISRG Root X1) |
 | Local tooling | Python 3.11 + PyMySQL/SQLAlchemy/Flask venv snapshot |
-| Docker | **not installed** on the build machine |
+| Docker | not installed for the original Northflank pass; available later for standalone Render tests |
 
 ## 2. Verified against the live TiDB cluster
 
@@ -116,8 +121,9 @@ and confirm:
 
 ## 6. Residual risks
 
-- **No image build yet.** A typo in `Dockerfile` or a base-image change would
-  only surface on the first Northflank build.
+- **No Northflank image build yet.** A typo in `Dockerfile` or a base-image
+  change would only surface on the first Northflank build. (The separate
+  standalone Render image has been built and tested.)
 - **Probe Host header.** A platform HTTP probe may send the pod IP, which CTFd
   will reject unless it is listed in `TRUSTED_HOSTS`. Mitigated by using the
   CMD probe (`docker/healthcheck.py` → `127.0.0.1`). Public browser requests

@@ -9,6 +9,7 @@
 *.template text eol=lf
 Dockerfile text eol=lf
 Dockerfile.render text eol=lf
+Dockerfile.render-ctfd text eol=lf
 *.yml      text eol=lf
 *.yaml     text eol=lf
 .pem       text eol=lf

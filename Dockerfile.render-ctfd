@@ -1,0 +1,103 @@
+# syntax=docker/dockerfile:1
+#
+# Standalone Render image: CTFd 3.8.9 served at / on Render's injected $PORT.
+#
+#   docker build -f Dockerfile.render-ctfd -t icsc-ctfd .
+#   docker run --rm -p 8000:8000 \
+#     -e SECRET_KEY=... \
+#     -e DATABASE_URL='mysql+pymysql://...:4000/ctfd?ssl_ca=/opt/ctfd-ca/tidb-ca.pem&charset=utf8mb4' \
+#     -e TRUSTED_HOSTS=localhost,127.0.0.1 \
+#     icsc-ctfd
+#
+# What this adds to the official CTFd image:
+#   1. The pinned TiDB root CA at /opt/ctfd-ca/tidb-ca.pem (public cert).
+#   2. The idempotent TiDB schema bootstrap at /opt/ctfd-bootstrap/bootstrap.py.
+#   3. A Render entrypoint that binds gunicorn to 0.0.0.0:$PORT and execs it,
+#      so gunicorn is PID 1 and receives SIGTERM directly.
+#   4. A tiny WSGI wrapper with /healthz (200 ready / 503 unavailable) and a
+#      container-local Docker HEALTHCHECK.
+#
+# No JupyterLab, nginx, supervisor, Redis or PostgreSQL is installed. There is
+# no persistent disk: uploads/logs live under /tmp and are intentionally
+# ephemeral. All durable state lives in TiDB Cloud Serverless.
+#
+# The Northflank Dockerfile and the legacy combined Render image are unchanged.
+
+# Pin both the tag and the digest so Render, CI and a developer machine build
+# byte-identical CTFd layers. Update deliberately.
+FROM ctfd/ctfd:3.8.9@sha256:84aff1e50b6a6f931b5da90c6f5b7c623ba4583217a9b00e9d4c1b7c53b9739f
+
+USER root
+
+# 1) Public root CA for TLS verification of the TiDB endpoint (ISRG Root X1).
+#    Readable by UID 1001; not executable.
+COPY config/tidb-ca.pem /opt/ctfd-ca/tidb-ca.pem
+
+# 2) Schema bootstrap (db.create_all + Alembic stamp). TiDB cannot replay
+#    CTFd's legacy `*_ibfk_*` migrations, so this replaces the initial replay.
+COPY scripts/bootstrap-tidb.py /opt/ctfd-bootstrap/bootstrap.py
+
+# 3) Render startup wrapper, health endpoint and container probe.
+COPY docker/render-ctfd/entrypoint.sh /usr/local/bin/ctfd-render-entrypoint.sh
+COPY docker/render-ctfd/render_wsgi.py /opt/render-ctfd/render_wsgi.py
+COPY docker/render-ctfd/healthcheck.py /opt/render-ctfd/healthcheck.py
+
+# Build-time guarantees: executable bits, no CRLF, no accidental extra
+# services, and no bytecode/secret files in the paths this image owns.
+RUN set -eu; \
+    chmod 0755 /usr/local/bin/ctfd-render-entrypoint.sh \
+                 /opt/ctfd-bootstrap/bootstrap.py \
+                 /opt/render-ctfd/healthcheck.py; \
+    chmod 0644 /opt/ctfd-ca/tidb-ca.pem \
+                 /opt/render-ctfd/render_wsgi.py; \
+    test -f /opt/ctfd-ca/tidb-ca.pem; \
+    test -f /opt/ctfd-bootstrap/bootstrap.py; \
+    test -f /opt/render-ctfd/render_wsgi.py; \
+    test -f /opt/render-ctfd/healthcheck.py; \
+    test ! -e /opt/CTFd/.env; \
+    for bin in nginx supervisord jupyter redis-server postgres; do \
+        if command -v "$bin" >/dev/null 2>&1; then \
+            echo "ERROR: unexpected service binary in image: $bin" >&2; exit 1; \
+        fi; \
+    done; \
+    if find /opt/render-ctfd /opt/ctfd-bootstrap \
+            \( -name '*.pyc' -o -name '__pycache__' \) -print -quit | grep -q .; then \
+        echo 'ERROR: stray bytecode in image' >&2; exit 1; \
+    fi; \
+    for f in /usr/local/bin/ctfd-render-entrypoint.sh \
+             /opt/render-ctfd/render_wsgi.py /opt/render-ctfd/healthcheck.py; do \
+        if grep -q "$(printf '\r')" "$f"; then \
+            echo "ERROR: CRLF line endings in $f" >&2; exit 1; \
+        fi; \
+    done; \
+    grep -q '0.0.0.0:${PORT}' /usr/local/bin/ctfd-render-entrypoint.sh; \
+    grep -q '503 Service Unavailable' /opt/render-ctfd/render_wsgi.py; \
+    if grep -q '10000' /usr/local/bin/ctfd-render-entrypoint.sh; then \
+        echo 'ERROR: entrypoint hardcodes Render port 10000' >&2; exit 1; \
+    fi; \
+    echo 'standalone Render image hygiene checks passed'
+
+# Safe defaults. SECRET_KEY, DATABASE_URL and TRUSTED_HOSTS are supplied at
+# runtime (Render environment variables/secrets), never baked into the image.
+# REVERSE_PROXY = x_for, x_proto, x_host, x_port, x_prefix: trust one Render
+# edge layer for client IP, scheme and host; do not trust forwarded port or
+# prefix headers.
+ENV WORKERS=1 \
+    WORKER_CLASS=gevent \
+    REVERSE_PROXY=1,1,1,0,0 \
+    SAFE_MODE=true \
+    UPLOAD_FOLDER=/tmp/ctfd/uploads \
+    LOG_FOLDER=/tmp/ctfd/logs \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/opt/render-ctfd:/opt/CTFd
+
+USER 1001
+
+# Render routes to the port in $PORT; 8000 is only the local default.
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
+    CMD ["python", "/opt/render-ctfd/healthcheck.py"]
+
+ENTRYPOINT ["/usr/local/bin/ctfd-render-entrypoint.sh"]

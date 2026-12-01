@@ -1,60 +1,52 @@
-# Render Blueprint for the combined JupyterLab + CTFd service.
+# Render Blueprint for the standalone CTFd 3.8.9 Web Service.
 #
-# This file is a template, not applied automatically: create a NEW Blueprint
-# instance from it (or copy these values into the existing service) and verify
-# it before switching production. See docs/render-combined.md.
+# This is the active Render deployment: CTFd is served at /, with no
+# JupyterLab, nginx, supervisor, Redis, PostgreSQL or persistent disk. The
+# existing TiDB Cloud Serverless database is reached over verified TLS.
+#
+# The older combined JupyterLab + CTFd image is retained in Dockerfile.render
+# and docker/render/ for reference; see docs/render-combined.md. The Northflank
+# deployment (Dockerfile, docker-compose.yml, docker/northflank-entrypoint.sh)
+# is unchanged.
 #
 # Notes:
-# * `plan: starter` (or larger) is mandatory: persistent disks are not
-#   available on the Free plan.
-# * Only /data is persistent. It holds CTFd uploads/logs and the notebook
-#   working directory (/data/work, exposed as /home/jovyan/work).
-# * Secrets are `sync: false`: set their values in the Render dashboard, never
+# * PORT is deliberately NOT set: Render injects it and routes traffic to that
+#   exact value. The image defaults to 8000 only for manual `docker run`.
+# * `plan: free` is enough to start, but Free web services spin down after
+#   inactivity. Use `starter` for a live event if cold starts are unacceptable.
+# * No disk: uploads/logs live under /tmp and are lost on restart/redeploy.
+#   TiDB holds all durable data.
+# * Secrets use `sync: false`: set their values in the Render dashboard, never
 #   in this file.
+# * TRUSTED_HOSTS does not need the onrender.com hostname here: the entrypoint
+#   appends Render's RENDER_EXTERNAL_HOSTNAME automatically. Add custom domains
+#   explicitly.
 
 services:
   - type: web
-    name: icsc-jupyter-ctfd
+    name: icsc-ctfd
     runtime: docker
-    dockerfilePath: ./Dockerfile.render
+    branch: main
+    dockerfilePath: ./Dockerfile.render-ctfd
     dockerContext: .
-    plan: starter
+    plan: free
     healthCheckPath: /healthz
-    maxShutdownDelaySeconds: 45
-    disk:
-      name: icsc-data
-      mountPath: /data
-      sizeGB: 1
+    autoDeploy: true
+    maxShutdownDelaySeconds: 30
     envVars:
-      # PORT is deliberately NOT set here: Render injects its own PORT and
-      # routes traffic to exactly that value. The image defaults to 10000 only
-      # for a manual `docker run`.
       - key: SECRET_KEY
         generateValue: true
       - key: DATABASE_URL
         sync: false
-      - key: JUPYTER_TOKEN
-        sync: false
-      # Optional: a passlib hash to allow password login in addition to the
-      # token. Generate with: python -c "from jupyter_server.auth import passwd; print(passwd())"
-      - key: JUPYTER_PASSWORD_HASH
-        sync: false
-      # MUST list this service's own onrender.com hostname plus any custom
-      # domain. CTFd rejects other Host headers with HTTP 400, so check the
-      # real hostname in the dashboard after the first deploy: Render appends a
-      # suffix if the name is already taken. `render-vm-8sn1.onrender.com` is
-      # the OLD JupyterLab service and only matters once the domain is moved.
       - key: TRUSTED_HOSTS
-        value: icsc-jupyter-ctfd.onrender.com,render-vm-8sn1.onrender.com,localhost,127.0.0.1
-      - key: APPLICATION_ROOT
-        value: /ctf
-      - key: REVERSE_PROXY
-        value: 1,1,1,0,1
+        value: localhost,127.0.0.1
       - key: WORKERS
         value: "1"
+      - key: REVERSE_PROXY
+        value: "1,1,1,0,0"
       - key: SAFE_MODE
         value: "true"
       - key: UPLOAD_FOLDER
-        value: /data/uploads
+        value: /tmp/ctfd/uploads
       - key: LOG_FOLDER
-        value: /data/logs
+        value: /tmp/ctfd/logs

@@ -11,11 +11,13 @@ during setup. Treat it as compromised.
 
 1. TiDB Cloud console → your cluster → **Connect** / **Security** →
    reset the `root` password (or create a new SQL user).
-2. Update `DATABASE_URL` in the **Northflank service secrets** (and in `.env`
-   if you also run the local stack). Percent-encode reserved characters.
-3. Redeploy the Northflank service (or `docker compose up -d --force-recreate
-   ctfd` locally).
-4. Confirm `/healthcheck` is green and the old password no longer works.
+2. Update `DATABASE_URL` in the **Northflank service secrets** and the
+   **Render service secret** (and in `.env` if you also run the local stack).
+   Percent-encode reserved characters.
+3. Redeploy the Northflank/Render service (or `docker compose up -d
+   --force-recreate ctfd` locally).
+4. Confirm `/healthcheck` (Northflank) or `/healthz` (Render) is green and the
+   old password no longer works.
 5. If the package was copied anywhere, remove `.env` from those copies.
 
 Rotating the password does **not** change data.
@@ -24,8 +26,8 @@ Rotating the password does **not** change data.
 
 | Secret | Where it lives | Rotation effect |
 |---|---|---|
-| TiDB password | Northflank secret (and local `.env` only) | Reconnect; no data loss |
-| `SECRET_KEY` | Northflank secret (and local `.env` only) | All sessions invalidated; users log in again |
+| TiDB password | Northflank secret, Render secret, and local `.env` only | Reconnect; no data loss |
+| `SECRET_KEY` | Northflank secret, Render secret, and local `.env` only | All sessions invalidated; users log in again |
 | Admin password | TiDB (hashed) | Change in CTFd admin UI |
 | CA certificate | `config/tidb-ca.pem` (public, not secret) | Rebuild image + redeploy if the CA changes |
 
@@ -33,7 +35,9 @@ Rules:
 
 - `.env` is gitignored; never commit it, never paste it into tickets/chat.
 - On Northflank, put `SECRET_KEY` and `DATABASE_URL` in **service secrets**,
-  not plain environment variables, and never in build args.
+  not plain environment variables, and never in build args. On Render, mark
+  `DATABASE_URL` as a secret (`sync: false`) and let the Blueprint generate
+  `SECRET_KEY`.
 - Never bake secrets into a Docker image or compose file.
 - Do not put the password in a command line (the backup scripts deliberately
   use a mode-0600 temp config file instead of `-p<password>`).
@@ -51,18 +55,24 @@ Rules:
 - Never remove `ssl_ca` from `DATABASE_URL`. Without it, PyMySQL does not
   verify the server certificate; TiDB would also reject an insecure transport.
 - Public client traffic must be HTTPS. On Northflank, the platform terminates
-  TLS and forwards to port 8000. For the local stack, CTFd listens on
+  TLS and forwards to port 8000. On Render, the edge terminates TLS and
+  forwards to the injected `$PORT`. For the local stack, CTFd listens on
   `127.0.0.1:8000` only and a reverse proxy terminates TLS.
-- `REVERSE_PROXY=true` makes CTFd trust one `X-Forwarded-*` layer. Do not
-  chain untrusted proxies in front of it. Keep `TRUSTED_HOSTS` exact; do not
-  use `*`.
+- Northflank uses `REVERSE_PROXY=true`; the standalone Render image uses
+  `REVERSE_PROXY=1,1,1,0,0` (one trusted edge layer for client IP, scheme and
+  host; forwarded port/prefix are not trusted). Do not chain untrusted proxies
+  in front of either. Keep `TRUSTED_HOSTS` exact; the Render entrypoint appends
+  `RENDER_EXTERNAL_HOSTNAME`, and wildcards are rejected.
 
 ## 4. Network exposure
 
 - On Northflank, expose only the CTFd HTTP port 8000 to the platform proxy.
-  Do not add a public TCP port for TiDB or any sidecar.
-- No persistent volume is attached. Uploads/logs are lost on redeploy by
-  design; challenge files live on Google Drive.
+  On Render, expose only the injected `$PORT`; do not add a public TCP port for
+  TiDB or any sidecar.
+- No persistent volume is attached to the standalone Render service (and none
+  to Northflank). Uploads/logs are lost on redeploy by design; challenge files
+  live on Google Drive. The legacy combined Render service uses `/data`; that
+  is separate from the active standalone deployment.
 - Do not expose TiDB port 4000 publicly; only CTFd needs it. If the cluster
   supports IP allow-listing, allow only Northflank's egress addresses (or leave
   the Serverless endpoint on its default public TLS-only access).
@@ -79,8 +89,9 @@ Rules:
 Already applied:
 
 - Official `ctfd/ctfd:3.8.9` image; runs as **UID 1001**, not root.
-- In the Northflank image, the CA and bootstrap script are **baked in** and
-  read-only at runtime (no secret is included; the CA is public).
+- In the Northflank and standalone Render images, the CA and bootstrap script
+  are **baked in** and read-only at runtime (no secret is included; the CA is
+  public).
 - In the local compose stack, the CA and bootstrap script are mounted
   **read-only**.
 - No Docker socket, no host network, no privileged mode.
@@ -91,8 +102,8 @@ Already applied:
 
 Recommended additions:
 
-- Pin the image by digest (`ctfd/ctfd@sha256:...`) instead of the mutable
-  `3.8.9` tag, for supply-chain reproducibility.
+- The standalone Render image is already pinned by digest
+  (`ctfd/ctfd@sha256:...`); consider the same for the Northflank image.
 - Run the container with a read-only root filesystem if you can identify all
   writable paths (CTFd writes `.data` and logs; this would need extra tmpfs or
   volume mounts).
