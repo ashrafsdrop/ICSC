@@ -169,6 +169,42 @@ Local notes:
 - The Northflank image uses `Dockerfile` instead and does not need the volume.
 - `TRUSTED_HOSTS=localhost,127.0.0.1` is sufficient locally.
 
+## ICSC-theme
+
+The repository includes an ICSC CTFd theme inspired by
+<https://ctf.hiddeninvestigations.net/>:
+
+- `themes/ICSC-theme/static/css/hidden.css`
+- `themes/ICSC-theme/templates/base.html`
+- `themes/ICSC-theme/templates/` (full CTFd core theme copy)
+
+The Docker build includes the theme and replaces only the core `base.html` and
+`page.html` templates. On `/`, the landing page is customized; other static
+pages continue to render their configured content.
+
+For a safe design preview, use a throwaway SQLite database (not the TiDB
+credentials in `.env`). This also works if port `8000` is already in use:
+
+```powershell
+docker run --rm -d --name ctfd-theme-preview `
+  -e SECRET_KEY=local-theme-preview-only `
+  -e DATABASE_URL=sqlite:////tmp/ctfd-preview.db `
+  -e UPLOAD_FOLDER=/tmp/ctfd/uploads `
+  -e LOG_FOLDER=/tmp/ctfd/logs `
+  -e TRUSTED_HOSTS=localhost,127.0.0.1 `
+  -e SAFE_MODE=true `
+  -p 127.0.0.1:8001:8000 `
+  -v "${PWD}/themes/ICSC-theme:/opt/CTFd/CTFd/themes/ICSC-theme:ro" `
+  -v "${PWD}/themes/ICSC-theme/templates/base.html:/opt/CTFd/CTFd/themes/core/templates/base.html:ro" `
+  -v "${PWD}/themes/ICSC-theme/templates/page.html:/opt/CTFd/CTFd/themes/core/templates/page.html:ro" `
+  ctfd/ctfd:3.8.9
+```
+
+Open <http://127.0.0.1:8001/> and visit `/setup` if CTFd asks you to initialize
+the local instance. Stop the preview with
+`docker stop ctfd-theme-preview`. The standalone and Northflank Docker builds
+copy the theme into CTFd so it is available after deployment.
+
 ## Why TiDB needs a bootstrap step
 
 CTFd normally replays every Alembic migration on a fresh MySQL database.

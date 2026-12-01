@@ -28,6 +28,9 @@ COPY scripts/bootstrap-tidb.py /opt/ctfd-bootstrap/bootstrap.py
 # 3) Startup wrapper and a container-local health check.
 COPY docker/northflank-entrypoint.sh /usr/local/bin/ctfd-entrypoint.sh
 COPY docker/healthcheck.py /opt/ctfd-healthcheck/healthcheck.py
+COPY themes/ICSC-theme /opt/CTFd/CTFd/themes/ICSC-theme
+COPY themes/ICSC-theme/templates/base.html /opt/CTFd/CTFd/themes/core/templates/base.html
+COPY themes/ICSC-theme/templates/page.html /opt/CTFd/CTFd/themes/core/templates/page.html
 
 USER root
 RUN chmod 0755 /usr/local/bin/ctfd-entrypoint.sh /opt/ctfd-bootstrap/bootstrap.py /opt/ctfd-healthcheck/healthcheck.py \

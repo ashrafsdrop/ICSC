@@ -58,6 +58,10 @@ services:
     volumes:
       # Uploads, logs and the filesystem cache (no database file here).
       - ctfd-data:/data
+      # Local preview of the ICSC CTFd theme.
+      - ./themes/ICSC-theme:/opt/CTFd/CTFd/themes/ICSC-theme:ro
+      - ./themes/ICSC-theme/templates/base.html:/opt/CTFd/CTFd/themes/core/templates/base.html:ro
+      - ./themes/ICSC-theme/templates/page.html:/opt/CTFd/CTFd/themes/core/templates/page.html:ro
 
       # Pinned TLS root CA for TiDB Cloud (ISRG Root X1, Let's Encrypt).
       # DATABASE_URL's ssl_ca must point at this in-container path.

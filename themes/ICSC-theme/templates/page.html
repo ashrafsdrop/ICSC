@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+
+{% block content %}
+  {% if request.path == "/" %}
+    <div class="hi-home">
+      <section class="hi-hero">
+        <div class="container hi-hero-inner">
+          <div class="hi-hero-copy">
+            <p class="hi-kicker"><span></span> CAPTURE THE FLAG // CHALLENGE NETWORK</p>
+            <p class="hi-event-name">{{ Configs.ctf_name }}</p>
+            <h1>Find the signal.<br><em>Capture the flag.</em></h1>
+            <p class="hi-hero-description">
+              A hands-on cybersecurity competition. Investigate the clues, solve challenges,
+              and see how far you can climb.
+            </p>
+            <div class="hi-hero-actions">
+              <a class="hi-button hi-button-primary" href="{{ url_for('challenges.listing') }}">Explore challenges <span>↗</span></a>
+              {% if registration_visible() %}
+                <a class="hi-button hi-button-quiet" href="{{ url_for('auth.register') }}">Create an account</a>
+              {% else %}
+                <a class="hi-button hi-button-quiet" href="{{ url_for('scoreboard.listing') }}">View scoreboard</a>
+              {% endif %}
+            </div>
+            <div class="hi-hero-meta">
+              <span><b>01</b> Pick a challenge</span>
+              <span><b>02</b> Find the flag</span>
+              <span><b>03</b> Submit &amp; climb</span>
+            </div>
+          </div>
+          <div class="hi-signal" aria-hidden="true">
+            <div class="hi-signal-top"><span>NETWORK STATUS</span><b><i></i> READY</b></div>
+            <div class="hi-radar">
+              <span class="hi-radar-ring hi-ring-one"></span>
+              <span class="hi-radar-ring hi-ring-two"></span>
+              <span class="hi-radar-ring hi-ring-three"></span>
+              <span class="hi-radar-cross hi-cross-x"></span>
+              <span class="hi-radar-cross hi-cross-y"></span>
+              <span class="hi-radar-sweep"></span>
+              <span class="hi-radar-point hi-point-one"></span>
+              <span class="hi-radar-point hi-point-two"></span>
+              <span class="hi-radar-point hi-point-three"></span>
+              <span class="hi-radar-core">CTF</span>
+            </div>
+            <div class="hi-signal-bottom"><span>CTF / {{ Configs.ctf_name }}</span><span>01 — OPEN</span></div>
+          </div>
+        </div>
+        <div class="hi-hero-index" aria-hidden="true">CTF // 001</div>
+      </section>
+
+      <section class="hi-step-strip" aria-label="How to play">
+        <div class="container hi-step-grid">
+          <article><span>01 / DISCOVER</span><h2>Choose your challenge.</h2><p>Browse the challenge board and find a place to start.</p></article>
+          <article><span>02 / INVESTIGATE</span><h2>Follow the evidence.</h2><p>Use your skills, tools, and curiosity to uncover the solution.</p></article>
+          <article><span>03 / COMPETE</span><h2>Submit. Score. Repeat.</h2><p>Submit flags, earn points, and track your progress.</p></article>
+        </div>
+      </section>
+
+      <section class="hi-board-section">
+        <div class="container">
+          <div class="hi-section-heading">
+            <div><p class="hi-kicker">01 // THE CTF</p><h2>Your next lead is<br>on the board.</h2></div>
+            <p>Every challenge is a new trail to follow. Start with what catches your eye, then keep digging.</p>
+          </div>
+          <div class="hi-route-grid">
+            <a class="hi-route-card hi-route-feature" href="{{ url_for('challenges.listing') }}">
+              <div class="hi-route-top"><span>01 / CHALLENGE INDEX</span><span class="hi-route-mark">↗</span></div>
+              <div><span class="hi-route-icon">&lt;/&gt;</span><h3>Explore challenges</h3><p>Browse the board, inspect the brief, and choose your next objective.</p></div>
+              <span class="hi-route-link">OPEN THE BOARD <b>↗</b></span>
+            </a>
+            <a class="hi-route-card" href="{{ url_for('scoreboard.listing') }}">
+              <div class="hi-route-top"><span>02 / LIVE RANKING</span><span class="hi-route-mark">↗</span></div>
+              <div><span class="hi-route-icon">#</span><h3>Check the scoreboard</h3><p>See how competitors are progressing and where you stand.</p></div>
+              <span class="hi-route-link">VIEW SCORES <b>↗</b></span>
+            </a>
+            <a class="hi-route-card" href="{{ url_for('users.listing') }}">
+              <div class="hi-route-top"><span>03 / COMMUNITY</span><span class="hi-route-mark">↗</span></div>
+              <div><span class="hi-route-icon">+</span><h3>Meet the players</h3><p>Find participants and follow the competition together.</p></div>
+              <span class="hi-route-link">BROWSE PLAYERS <b>↗</b></span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section class="hi-cta-section">
+        <div class="container hi-cta">
+          <div><p class="hi-kicker">02 // YOUR MOVE</p><h2>Ready to follow<br>the signal?</h2></div>
+          <div class="hi-cta-action">
+            <p>Head to the challenge board and start investigating.</p>
+            <a class="hi-button hi-button-primary" href="{{ url_for('challenges.listing') }}">Enter the challenge board <span>↗</span></a>
+          </div>
+          <span class="hi-cta-index" aria-hidden="true">CTF</span>
+        </div>
+      </section>
+    </div>
+  {% else %}
+    <div class="container">
+      {{ content | safe }}
+    </div>
+  {% endif %}
+{% endblock %}
+
+{% block scripts %}
+  {{ Assets.js("assets/js/page.js") }}
+  <script>
+    (() => {
+      const home = document.querySelector(".hi-home");
+      if (!home || !("IntersectionObserver" in window) || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        return;
+      }
+
+      const reveals = home.querySelectorAll(".hi-step-grid article, .hi-section-heading, .hi-route-card, .hi-cta > *");
+      reveals.forEach((element, index) => {
+        element.classList.add("hi-reveal");
+        if (element.matches(".hi-step-grid article, .hi-route-card")) {
+          element.style.setProperty("--hi-reveal-delay", `${(index % 3) * 90}ms`);
+        }
+      });
+
+      document.documentElement.classList.add("hi-motion-ready");
+      const observer = new IntersectionObserver((entries, currentObserver) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("hi-visible");
+            currentObserver.unobserve(entry.target);
+          }
+        });
+      }, { threshold: 0.12, rootMargin: "0px 0px -6% 0px" });
+
+      reveals.forEach((element) => observer.observe(element));
+    })();
+  </script>
+{% endblock %}

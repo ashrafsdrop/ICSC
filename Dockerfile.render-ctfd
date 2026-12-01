@@ -41,6 +41,9 @@ COPY scripts/bootstrap-tidb.py /opt/ctfd-bootstrap/bootstrap.py
 COPY docker/render-ctfd/entrypoint.sh /usr/local/bin/ctfd-render-entrypoint.sh
 COPY docker/render-ctfd/render_wsgi.py /opt/render-ctfd/render_wsgi.py
 COPY docker/render-ctfd/healthcheck.py /opt/render-ctfd/healthcheck.py
+COPY themes/ICSC-theme /opt/CTFd/CTFd/themes/ICSC-theme
+COPY themes/ICSC-theme/templates/base.html /opt/CTFd/CTFd/themes/core/templates/base.html
+COPY themes/ICSC-theme/templates/page.html /opt/CTFd/CTFd/themes/core/templates/page.html
 
 # Build-time guarantees: executable bits, no CRLF, no accidental extra
 # services, and no bytecode/secret files in the paths this image owns.
